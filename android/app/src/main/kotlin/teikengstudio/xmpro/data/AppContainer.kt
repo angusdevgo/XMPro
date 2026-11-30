@@ -419,6 +419,22 @@ class AppContainer(context: Context) {
         return positions()
     }
 
+    /**
+     * The episode the app was left on, if any.
+     *
+     * Stored under the reserved `queue` key so the state file keeps its shape.
+     */
+    fun playSession(): PlaySession? = runCatching {
+        PlaySession.fromJson(store.state().optJSONObject("queue"))
+    }.getOrNull()
+
+    /** Snapshots what is playing, or clears it when playback was stopped. */
+    fun savePlaySession(session: PlaySession?) = runCatching {
+        store.transaction { state ->
+            state.put("queue", session?.toJson() ?: org.json.JSONObject())
+        }
+    }.let { }
+
     /** Adds or refreshes the bookmark for one track. */
     fun addBookmark(track: Track, positionMs: Long): List<Bookmark> {
         val identity = activeAccount ?: return emptyList()

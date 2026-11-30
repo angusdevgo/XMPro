@@ -76,6 +76,8 @@ data class UiState(
     val playing: Track? = null,
     val playingTitle: String? = null,
     val isPlaying: Boolean = false,
+    /** Shows the episode recovered from disk; cleared once the player has it. */
+    val restoredSession: Boolean = false,
     val durationMs: Long = 0,
     val message: String? = null,
     val channels: List<HomeChannel> = emptyList(),
@@ -292,6 +294,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             EffectPreset.of(container.effectPreset()),
             container.effectStrength(),
         )
+        restoreSession()
         // The service owns the player; mirror its state into the UI model.
         viewModelScope.launch {
             playback.error.collect { failure ->
@@ -300,11 +303,18 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
         viewModelScope.launch {
             playback.state.collect { player ->
-                _state.update {
-                    it.copy(
-                        playingTitle = player.title,
+                _state.update { previous ->
+                    // The player is empty on a cold start, so its own events
+                    // would wipe the restored bar a frame after it appeared.
+                    val restored = previous.restoredSession && !playback.hasMedia()
+                    previous.copy(
+                        playingTitle = player.title ?: previous.playingTitle.takeIf { restored },
                         isPlaying = player.playing,
-                        durationMs = player.durationMs,
+                        durationMs = when {
+                            player.durationMs > 0 -> player.durationMs
+                            player.active -> 0
+                            else -> previous.durationMs
+                        },
                     )
                 }
                 publishPosition()
@@ -881,8 +891,11 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     sessionTrack = played
                     sessionStartedAt = System.currentTimeMillis()
                     sessionIdentity = container.activeAccount
-                    _state.update { it.copy(playing = played, playingQuality = label) }
+                    _state.update {
+                        it.copy(playing = played, playingQuality = label, restoredSession = false)
+                    }
                     publishQueue()
+                    persistSession(startAt.toLong())
                     // Record the switch immediately: leaving the app straight
                     // after picking another episode must still move the cloud
                     // history, and the exit write may not survive the process.
@@ -1283,11 +1296,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (_state.value.isPlaying) {
             playback.toggle()
             syncProgress()
+            persistSession()
             sessionStartedAt = System.currentTimeMillis()
         }
         _state.update {
             it.copy(
                 isPlaying = false,
+                restoredSession = false,
                 sleepAtMillis = null,
                 sleepAtTrackEnd = false,
                 message = message,
@@ -1353,23 +1368,82 @@ class MainViewModel(private val context: Context, private val container: AppCont
     }
 
     fun togglePlayback() {
-        val wasPlaying = _state.value.isPlaying
+        val current = _state.value
+        val restored = current.playing
+        // Nothing is loaded right after a cold start, so the first tap has to
+        // resolve the episode again instead of toggling an empty player.
+        if (restored != null && !playback.hasMedia()) {
+            val at = _position.value.takeIf { it > 0 }
+                ?: runCatching { container.playSession()?.positionMs }.getOrNull()
+                ?: 0L
+            val index = current.queue.indexOfFirst { it.id == restored.id }
+            if (index >= 0) playQueue(current.queue, index, at) else play(restored, at)
+            return
+        }
+        val wasPlaying = current.isPlaying
         playback.toggle()
         if (wasPlaying) {
             // Pausing ends one listening interval; resuming starts a new one.
             syncProgress()
+            persistSession()
             sessionStartedAt = System.currentTimeMillis()
         }
     }
 
     fun seekTo(positionMs: Long) {
         playback.seekTo(positionMs)
+        persistSession(positionMs)
         // The ticker is cancelled while paused, so the bar would freeze otherwise.
         publishPosition()
     }
 
+    /**
+     * Rebuilds the bar from the snapshot the previous run left behind.
+     *
+     * Nothing is loaded and nothing plays; the bar and the player page simply
+     * show the episode that was interrupted, with its progress, so carrying on
+     * is one tap instead of finding the book again.
+     */
+    private fun restoreSession() {
+        val session = runCatching { container.playSession() }.getOrNull() ?: return
+        // Whatever this process already has beats a snapshot from last time.
+        if (_state.value.playing != null) return
+        _state.update {
+            it.copy(
+                playing = session.track,
+                playingTitle = session.track.title.ifEmpty { session.track.album },
+                playingQuality = session.quality,
+                queue = session.queue,
+                queueAll = session.queue,
+                queueIndex = session.index,
+                durationMs = (session.track.duration * 1000).toLong().coerceAtLeast(0),
+                restoredSession = true,
+            )
+        }
+        _position.value = session.positionMs
+    }
+
+    /** Writes the snapshot the next launch restores the bar from. */
+    private fun persistSession(positionMs: Long = playback.currentPosition()) {
+        val current = _state.value
+        val track = current.playing ?: return
+        if (current.queue.isEmpty()) return
+        runCatching {
+            container.savePlaySession(
+                teikengstudio.xmpro.data.PlaySession(
+                    track = track,
+                    queue = current.queue,
+                    index = current.queueIndex.coerceIn(0, current.queue.lastIndex),
+                    positionMs = positionMs.coerceAtLeast(0),
+                    quality = current.playingQuality,
+                ),
+            )
+        }
+    }
+
     /** Current position snapshot for the progress bar. */
     private fun publishPosition() {
+        if (!playback.hasMedia() && _state.value.restoredSession) return
         val position = playback.currentPosition()
         if (position != _position.value) _position.value = position
     }
@@ -1386,7 +1460,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         playback.stop()
         ticker?.cancel()
         _position.value = 0L
-        _state.update { it.copy(playing = null) }
+        runCatching { container.savePlaySession(null) }
+        _state.update { it.copy(playing = null, restoredSession = false) }
     }
 
     // ---------------------------------------------------------------- settings
@@ -1825,6 +1900,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 if (sinceSync >= 60_000) {
                     sinceSync = 0
                     syncProgress()
+                    persistSession(position)
                 }
                 delay(500)
             }

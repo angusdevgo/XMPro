@@ -158,6 +158,9 @@ class PlaybackController(private val context: Context) {
      * at STATE_ENDED, which made the button look broken right after an episode
      * ran out.
      */
+    /** False until the service is told to load something. */
+    fun hasMedia(): Boolean = (controller?.mediaItemCount ?: 0) > 0
+
     fun toggle() = withController { media ->
         if (media.isPlaying) {
             media.pause()
