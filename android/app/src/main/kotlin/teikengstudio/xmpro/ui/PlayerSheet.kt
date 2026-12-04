@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.getValue
@@ -509,6 +511,21 @@ fun PlayerSheet(
 
     if (queueOpen) {
         var rangeOpen by remember { mutableStateOf(false) }
+        val activeIndex = state.playing?.id?.let { id ->
+            state.queue.indexOfFirst { it.id == id }
+        }?.takeIf { it >= 0 } ?: state.queueIndex
+        val initialIndex = if (state.queue.isNotEmpty() && activeIndex in state.queue.indices) {
+            (activeIndex - 1).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val queueListState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+        LaunchedEffect(state.queueFrom, state.queueTo) {
+            val target = state.playing?.id?.let { id ->
+                state.queue.indexOfFirst { it.id == id }
+            }?.takeIf { it >= 0 } ?: 0
+            queueListState.scrollToItem((target - 1).coerceAtLeast(0))
+        }
         ModalBottomSheet(onDismissRequest = { queueOpen = false }, sheetState = sheetState) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -565,9 +582,12 @@ fun PlayerSheet(
                     ) { Text("显示全部") }
                 }
             }
-            LazyColumn(Modifier.navigationBarsPadding()) {
+            LazyColumn(
+                state = queueListState,
+                modifier = Modifier.navigationBarsPadding(),
+            ) {
                 itemsIndexed(state.queue) { index, item ->
-                    val active = index == state.queueIndex
+                    val active = index == activeIndex
                     Surface(
                         onClick = {
                             onSelectQueue(index)

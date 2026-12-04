@@ -28,6 +28,15 @@ object PlaybackQueueBridge {
     private val _commands = MutableSharedFlow<Command>(extraBufferCapacity = 8)
     val commands: SharedFlow<Command> = _commands.asSharedFlow()
 
+    /**
+     * In-process track-end signal emitted directly by [PlaybackService].
+     *
+     * Going straight from the foreground service avoids waiting on Binder IPC
+     * through MediaController when the screen is off.
+     */
+    private val _ended = MutableSharedFlow<String?>(extraBufferCapacity = 4)
+    val ended: SharedFlow<String?> = _ended.asSharedFlow()
+
     private val _queue = MutableStateFlow(Snapshot(index = 0, size = 0))
     val queue: StateFlow<Snapshot> = _queue.asStateFlow()
 
@@ -37,5 +46,9 @@ object PlaybackQueueBridge {
 
     fun request(command: Command) {
         _commands.tryEmit(command)
+    }
+
+    fun notifyEnded(mediaId: String?) {
+        _ended.tryEmit(mediaId)
     }
 }
