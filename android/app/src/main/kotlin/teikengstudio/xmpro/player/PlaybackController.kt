@@ -87,7 +87,13 @@ class PlaybackController(private val context: Context) {
 
     /** Connects once; safe to call from every Activity start. */
     fun connect() {
-        if (controller != null) return
+        val existing = controller
+        if (existing != null && existing.isConnected) return
+        if (existing != null) {
+            existing.removeListener(listener)
+            runCatching { existing.release() }
+            controller = null
+        }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({
@@ -192,7 +198,7 @@ class PlaybackController(private val context: Context) {
 
     private inline fun withController(crossinline action: (MediaController) -> Unit) {
         val existing = controller
-        if (existing != null) {
+        if (existing != null && existing.isConnected) {
             action(existing)
             return
         }

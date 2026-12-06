@@ -111,6 +111,8 @@ data class UiState(
     val queueFrom: Int? = null,
     val queueTo: Int? = null,
     val queueIndex: Int = 0,
+    /** True while the whole album is being pulled into the play list. */
+    val queueLoading: Boolean = false,
     val speed: Float = 1f,
     val sleepAtMillis: Long? = null,
     /** Sleep timer that fires when the current episode ends instead of on a clock. */
@@ -160,8 +162,8 @@ data class UiState(
     val downloadedIds: Set<String> = emptySet(),
     val skipTrimEnabled: Boolean = false,
     val skipTrimMode: String = teikengstudio.xmpro.player.SmartSkip.MODE_SMART,
-    val introSkipPermille: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_PERMILLE,
-    val outroSkipPermille: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_PERMILLE,
+    val introSkipSeconds: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_SECONDS,
+    val outroSkipSeconds: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_SECONDS,
     val dynamicColor: Boolean = false,
     val seedColor: Int = 0xFFE57373.toInt(),
     /** Open social sheet: null closed, otherwise 关注 / 粉丝 / 订阅 / 收藏. */
@@ -229,6 +231,10 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private var resolvingPlayRequest = false
     /** Background album pagination job for the active queue. */
     private var extendQueueJob: Job? = null
+    /** Album whose episodes are being pulled into the play list. */
+    private var queueAlbumId: String? = null
+    /** Episode count of that album once the first page reported it. */
+    private var queueAlbumTotal = 0
     /** Tracks the episode that already triggered manual outro skip to avoid repeats. */
     private var outroSkippedTrackId: String? = null
     /** Guards the automatic recovery so a dead stream cannot loop for ever. */
@@ -265,8 +271,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
             listeningTabOrder = ListeningTabs.normalize(container.listeningTabOrder()),
             skipTrimEnabled = container.skipTrimEnabled(),
             skipTrimMode = container.skipTrimMode(),
-            introSkipPermille = container.introSkipPermille(),
-            outroSkipPermille = container.outroSkipPermille(),
+            introSkipSeconds = container.introSkipSeconds(),
+            outroSkipSeconds = container.outroSkipSeconds(),
             dynamicColor = container.dynamicColor(),
             seedColor = container.seedColor(),
         ),
@@ -749,16 +755,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
             }.getOrNull()
             if (request != playRequest) return@launch
             if (located != null) {
+                // The page holds a slice; the rest of the album is pulled in by
+                // the queue loader once playback starts.
                 playQueue(located.first, located.second, resumePositionMs)
-                // The page holds 200 episodes; the rest arrives in the background
-                // so the queue can page through the whole album.
-                extendQueueWithAlbum(
-                    albumId = album,
-                    total = located.third.total,
-                    pageSize = located.third.pageSize,
-                    initialPage = located.third.page,
-                    firstPage = located.first,
-                )
             } else {
                 // Album lookup failed or the episode is gone: keep the single
                 // track playable rather than dropping the tap.
@@ -773,39 +772,58 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * Batches are merged one at a time so the list grows while the user watches
      * it, and every merge re-checks that playback has not moved elsewhere.
      */
-    private fun extendQueueWithAlbum(
-        albumId: String,
-        total: Int,
-        pageSize: Int,
-        initialPage: Int,
-        firstPage: List<Track>,
-    ) {
+    /**
+     * Pulls the whole album into the play list.
+     *
+     * Playing one episode used to leave the queue holding only the page it came
+     * from, so a 1500-episode serial offered a hundred entries. Every entry
+     * point now ends up here: the album is paged in the background, three pages
+     * at a time, and each arrival widens the list around the playing episode.
+     */
+    private fun ensureFullAlbumQueue(albumId: String) {
+        if (albumId.isEmpty()) return
+        val current = _state.value
+        if (queueAlbumId == albumId && extendQueueJob?.isActive == true) return
+        if (queueAlbumId == albumId && queueAlbumTotal > 0 && current.queueAll.size >= queueAlbumTotal) return
         extendQueueJob?.cancel()
-        if (pageSize <= 0 || total <= firstPage.size) return
-        val pages = ((total + pageSize - 1) / pageSize).coerceAtMost(MAX_ALBUM_PAGES)
-        if (pages <= 1) return
-        val startPage = initialPage.coerceIn(1, pages)
-        val missingPages = (1..pages).filter { it != startPage }
-        if (missingPages.isEmpty()) return
+        queueAlbumId = albumId
+        queueAlbumTotal = 0
         extendQueueJob = viewModelScope.launch {
-            val loaded = sortedMapOf(startPage to firstPage)
-            for (batch in missingPages.chunked(QUEUE_PAGE_FETCH)) {
-                val results = batch.map { index ->
-                    index to runCatching {
-                        withContext(Dispatchers.IO) {
-                            container.client(container.activeAccount).album(albumId, page = index)
+            _state.update { it.copy(queueLoading = true) }
+            try {
+                val client = container.client(container.activeAccount)
+                val first = withContext(Dispatchers.IO) { client.album(albumId, page = 1) }
+                if (queueAlbumId != albumId) return@launch
+                val pageSize = first.pageSize.coerceAtLeast(1)
+                val total = first.total
+                val pages = ((total + pageSize - 1) / pageSize).coerceAtMost(MAX_ALBUM_PAGES)
+                val loaded = sortedMapOf(1 to first.tracks)
+                mergePages(loaded).takeIf { it.isNotEmpty() }?.let { extendQueue(albumId, it) }
+                if (pages > 1) {
+                    for (batch in (2..pages).chunked(QUEUE_PAGE_FETCH)) {
+                        val results = batch.map { index ->
+                            index to runCatching {
+                                withContext(Dispatchers.IO) { client.album(albumId, page = index) }
+                            }.getOrNull()
                         }
-                    }.getOrNull()
+                        for ((index, data) in results) {
+                            if (data != null) loaded[index] = data.tracks
+                        }
+                        val merged = mergePages(loaded)
+                        if (merged.isNotEmpty()) extendQueue(albumId, merged)
+                    }
                 }
-                for ((index, data) in results) {
-                    if (data != null) loaded[index] = data.tracks
-                }
-                val merged = mergePages(loaded)
-                if (merged.isNotEmpty()) extendQueue(albumId, merged)
+                queueAlbumTotal = total
+            } catch (_: Exception) {
+                // Paging can fail on a flaky network; the episodes that did
+                // arrive stay, and the next play retries the missing ones.
+            } finally {
+                _state.update { it.copy(queueLoading = false) }
             }
         }
     }
 
+    /** Flattens the loaded pages in order, dropping episodes seen twice. */
     private fun mergePages(pages: Map<Int, List<Track>>): List<Track> {
         val seen = HashSet<String>()
         val out = ArrayList<Track>()
@@ -837,6 +855,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
         if (window.isEmpty()) return
         val windowIndex = window.indexOfFirst { it.id == anchorId }.coerceAtLeast(0)
+        android.util.Log.i("XMProQueue", "extendQueue apply: all=${tracks.size} window=${window.size} idx=$windowIndex anchor=$anchorId")
         _state.update {
             it.copy(queueAll = tracks, queue = window, queueIndex = windowIndex)
         }
@@ -854,6 +873,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 previous.playing.albumKey == track.albumKey
             if (!sameAlbum) extendQueueJob?.cancel()
         }
+        android.util.Log.i("XMProQueue", "playQueue in=${queue.size} idx=$index keepFull=$keepFull keepRange=$keepRange prevAll=${previous.queueAll.size} prevQueue=${previous.queue.size}")
         lastPlayStartedAt = System.currentTimeMillis()
         outroSkippedTrackId = null
         // Report the outgoing track before the player swaps media.
@@ -890,9 +910,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 var played = track
                 var label = if (local != null) "本地文件" else ""
                 if (local == null) {
-                    val resolved = withContext(Dispatchers.IO) {
-                        container.client(container.activeAccount).resolve(track.number, quality)
-                    }
+                    val resolved = resolveTrackWithRetry(track.number, quality, request)
+                        ?: return@launch
                     url = resolved.url
                     played = resolved.track
                     label = resolved.actualQuality
@@ -933,6 +952,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     }
                     publishQueue()
                     persistSession(startAt.toLong())
+                    // Whatever the entry point was, the play list becomes the
+                    // whole album from here on.
+                    played.albumKey.takeIf { it.isNotEmpty() }?.let { ensureFullAlbumQueue(it) }
                     // Record the switch immediately: leaving the app straight
                     // after picking another episode must still move the cloud
                     // history, and the exit write may not survive the process.
@@ -941,6 +963,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             } catch (error: Exception) {
                 if (request == playRequest) {
                     resolvingPlayRequest = false
+                    PlaybackQueueBridge.notifyTransitionFinished()
                     _state.update { state ->
                         val fallback = state.playing?.id?.let { id ->
                             state.queue.indexOfFirst { it.id == id }.takeIf { it >= 0 }
@@ -950,6 +973,32 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 }
             }
         }
+    }
+
+    /**
+     * Retries transient network errors when resolving an episode URL so a brief
+     * radio wake-up stall while the screen is locked does not abort playback.
+     */
+    private suspend fun resolveTrackWithRetry(
+        trackNumber: String,
+        quality: String,
+        request: Int,
+    ): teikengstudio.xmpro.model.ResolvedAudio? {
+        var lastError: Exception? = null
+        val delays = longArrayOf(0L, 1_000L, 2_500L)
+        for (waitMs in delays) {
+            if (waitMs > 0) delay(waitMs)
+            if (request != playRequest) return null
+            try {
+                return withContext(Dispatchers.IO) {
+                    container.client(container.activeAccount).resolve(trackNumber, quality)
+                }
+            } catch (error: Exception) {
+                lastError = error
+                if (error !is java.io.IOException) throw error
+            }
+        }
+        throw lastError ?: java.io.IOException("resolve failed")
     }
 
     /** Plays the currently opened album from [track]'s position. */
@@ -967,6 +1016,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (start == null || end == null) {
             val index = full.indexOfFirst { it.id == current.playing?.id }.coerceAtLeast(0)
             _state.update { it.copy(queueAll = full, queue = full, queueIndex = index, queueFrom = null, queueTo = null) }
+            publishQueue()
             return
         }
         val window = full.filter { track ->
@@ -978,6 +1028,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update {
             it.copy(queueAll = full, queue = window, queueIndex = index, queueFrom = start, queueTo = end)
         }
+        publishQueue()
     }
 
     fun playAlbum(track: Track) {
@@ -1028,6 +1079,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val (list, base) = activeQueueAndIndex(current)
         val index = base + 1
         if (index >= list.size) {
+            PlaybackQueueBridge.notifyTransitionFinished()
             _state.update { it.copy(message = "已是最后一集") }
             return
         }
@@ -1048,6 +1100,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val index = base - 1
         if (index < 0) {
             playback.seekTo(0)
+            PlaybackQueueBridge.notifyTransitionFinished()
             return
         }
         playQueue(list, index)
@@ -1061,10 +1114,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
     /** Mirrors the queue into the service so notification buttons know the bounds. */
     private fun publishQueue() {
         val current = _state.value
+        val (list, index) = activeQueueAndIndex(current)
         PlaybackQueueBridge.publish(
             PlaybackQueueBridge.Snapshot(
-                index = current.queueIndex,
-                size = current.queue.size,
+                index = index,
+                size = list.size,
+                tracks = list,
+                playingId = current.playing?.id,
             ),
         )
     }
@@ -1094,6 +1150,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         lastAdvanceAt = now
         syncProgress()
         if (current.sleepAtTrackEnd) {
+            PlaybackQueueBridge.notifyTransitionFinished()
             pauseForSleep("本集播完，已停止播放")
             return
         }
@@ -1101,6 +1158,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (base < list.lastIndex) {
             playQueue(list, base + 1)
         } else {
+            PlaybackQueueBridge.notifyTransitionFinished()
             _state.update { it.copy(isPlaying = false) }
         }
     }
@@ -1489,6 +1547,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             )
         }
         _position.value = session.positionMs
+        publishQueue()
     }
 
     /** Writes the snapshot the next launch restores the bar from. */
@@ -1521,7 +1580,6 @@ class MainViewModel(private val context: Context, private val container: AppCont
         resolvingPlayRequest = false
         outroSkippedTrackId = null
         extendQueueJob?.cancel()
-        publishQueue()
         // Cancel any in-flight resolve so stopping cannot be undone by a late reply.
         playRequest++
         syncProgress()
@@ -1530,9 +1588,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
         sessionIdentity = null
         playback.stop()
         ticker?.cancel()
+        extendQueueJob?.cancel()
+        queueAlbumId = null
+        queueAlbumTotal = 0
         _position.value = 0L
         runCatching { container.savePlaySession(null) }
-        _state.update { it.copy(playing = null, restoredSession = false) }
+        _state.update { it.copy(playing = null, restoredSession = false, queueLoading = false) }
+        PlaybackQueueBridge.publish(PlaybackQueueBridge.Snapshot(index = 0, size = 0))
+        PlaybackQueueBridge.notifyTransitionFinished()
     }
 
     // ---------------------------------------------------------------- settings
@@ -1544,12 +1607,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun setSkipTrim(
         enabled: Boolean = _state.value.skipTrimEnabled,
-        intro: Int = _state.value.introSkipPermille,
-        outro: Int = _state.value.outroSkipPermille,
+        intro: Int = _state.value.introSkipSeconds,
+        outro: Int = _state.value.outroSkipSeconds,
         mode: String = _state.value.skipTrimMode,
     ) {
-        val head = intro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_PERMILLE)
-        val tail = outro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_PERMILLE)
+        val head = intro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_SECONDS)
+        val tail = outro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_SECONDS)
         val trimmed = mode.ifEmpty { teikengstudio.xmpro.player.SmartSkip.MODE_SMART }
         runCatching { container.setSkipTrim(enabled, head, tail, trimmed) }
         // Smart mode is enforced inside the audio sink, manual mode by seeking.
@@ -1559,8 +1622,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
             it.copy(
                 skipTrimEnabled = enabled,
                 skipTrimMode = trimmed,
-                introSkipPermille = head,
-                outroSkipPermille = tail,
+                introSkipSeconds = head,
+                outroSkipSeconds = tail,
             )
         }
     }
@@ -1873,8 +1936,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
             updateMirror = container.updateMirror(),
                     skipTrimEnabled = container.skipTrimEnabled(),
                     skipTrimMode = container.skipTrimMode(),
-                    introSkipPermille = container.introSkipPermille(),
-                    outroSkipPermille = container.outroSkipPermille(),
+                    introSkipSeconds = container.introSkipSeconds(),
+                    outroSkipSeconds = container.outroSkipSeconds(),
                 )
             }
         }
@@ -1940,9 +2003,10 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val current = _state.value
         if (!current.skipTrimEnabled) return 0L
         if (current.skipTrimMode != teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL) return 0L
-        if (current.introSkipPermille <= 0) return 0L
+        if (current.introSkipSeconds <= 0) return 0L
+        val introMs = current.introSkipSeconds * 1000L
         val basis = if (trackSeconds > 1) (trackSeconds * 1000).toLong() else current.durationMs
-        return basis * current.introSkipPermille / 1000L
+        return if (basis > 0) introMs.coerceAtMost((basis - 2000L).coerceAtLeast(0L)) else introMs
     }
 
     private fun startTicker() {
@@ -1957,7 +2021,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 val duration = current.durationMs
                 val manual = current.skipTrimEnabled &&
                     current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL
-                val outro = if (manual) duration * current.outroSkipPermille / 1000L else 0L
+                val outro = if (manual) current.outroSkipSeconds * 1000L else 0L
                 val playingId = current.playing?.id
                 val now = System.currentTimeMillis()
                 if (

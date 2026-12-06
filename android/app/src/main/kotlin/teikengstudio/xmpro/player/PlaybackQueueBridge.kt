@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import teikengstudio.xmpro.model.Track
 
 /**
  * Connects the media session with the app's play queue.
@@ -20,7 +21,12 @@ object PlaybackQueueBridge {
 
     enum class Command { Next, Previous }
 
-    data class Snapshot(val index: Int, val size: Int) {
+    data class Snapshot(
+        val index: Int,
+        val size: Int,
+        val tracks: List<Track> = emptyList(),
+        val playingId: String? = null,
+    ) {
         val hasPrevious: Boolean get() = index > 0
         val hasNext: Boolean get() = index in 0 until size - 1
     }
@@ -37,8 +43,16 @@ object PlaybackQueueBridge {
     private val _ended = MutableSharedFlow<String?>(extraBufferCapacity = 4)
     val ended: SharedFlow<String?> = _ended.asSharedFlow()
 
+    /** Signals the service to release transition locks when advancing stops or fails. */
+    private val _transitionFinished = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val transitionFinished: SharedFlow<Unit> = _transitionFinished.asSharedFlow()
+
     private val _queue = MutableStateFlow(Snapshot(index = 0, size = 0))
     val queue: StateFlow<Snapshot> = _queue.asStateFlow()
+
+    fun hasCommandCollector(): Boolean = _commands.subscriptionCount.value > 0
+
+    fun hasEndedCollector(): Boolean = _ended.subscriptionCount.value > 0
 
     fun publish(snapshot: Snapshot) {
         _queue.value = snapshot
@@ -50,5 +64,9 @@ object PlaybackQueueBridge {
 
     fun notifyEnded(mediaId: String?) {
         _ended.tryEmit(mediaId)
+    }
+
+    fun notifyTransitionFinished() {
+        _transitionFinished.tryEmit(Unit)
     }
 }

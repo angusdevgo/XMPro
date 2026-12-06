@@ -109,17 +109,114 @@ SHA256SUMS
 ./android/gradlew -p android :app:testDebugUnitTest
 ```
 
-发布构建需提供签名参数，签名材料不入库：
+`debug` 与 `release` 用**同一个 applicationId、同一把签名**，所以任何一个包都能直接覆盖安装到已有的旧版本上，数据、登录态、`state.json` 全部保留；不存在「debug 包是另一个 App」的情况。
+
+签名材料不入库，二选一提供：
+
+- 环境变量（CI 用这套，也适合临时覆盖）：
+
+  ```sh
+  export ANDROID_KEYSTORE_PATH=/path/to/release.jks
+  export ANDROID_KEYSTORE_PASSWORD=...
+  export ANDROID_KEY_ALIAS=...
+  export ANDROID_KEY_PASSWORD=...
+  ```
+
+- `android/keystore.properties`（本机长期使用，已在 `.gitignore`）：键名与上面四个环境变量一致。
+
+缺签名时 `assembleDebug` / `assembleRelease` / `bundle*` / `install*` **直接构建失败**并提示缺哪一项 —— 有意为之，避免产出一个盖错章、装不上去的包。跑单测（`testDebugUnitTest`）不需要签名。
+
+校验两个包确实同源：
 
 ```sh
-export ANDROID_KEYSTORE_PATH=/path/to/release.jks
-export ANDROID_KEYSTORE_PASSWORD=...
-export ANDROID_KEY_ALIAS=...
-export ANDROID_KEY_PASSWORD=...
-./android/gradlew -p android :app:assembleRelease
+apksigner verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk   | grep SHA-256
+apksigner verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep SHA-256
 ```
 
 推送 `v*` 标签会触发 CI：使用仓库 secrets 签名，校验签名、包名与版本号，随后将安装包与校验文件上传至 Releases。
+
+### 构建环境
+
+| 项目 | 要求 |
+| :--- | :--- |
+| JDK | 17（`JAVA_HOME` 指向它，`compileOptions` 为 17） |
+| Android SDK | Platform 35、Build-Tools 35（`ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir`） |
+| Gradle | 用仓库自带的 wrapper，不需要单独安装 |
+| ABI | 只打包 `arm64-v8a`，x86 / armeabi-v7a 设备装不上 |
+
+产物位置：
+
+```
+android/app/build/outputs/apk/debug/app-debug.apk
+android/app/build/outputs/apk/release/app-release.apk
+```
+
+`assembleRelease` 未提供签名参数时会产出未签名包，装上会报签名校验失败，先按上面的环境变量注入签名再打包。改完代码 Gradle 报 `UP-TO-DATE` 却没更新安装包时，`touch` 一下目标源文件再编。
+
+## 调试
+
+### MuMu 模拟器
+
+MuMu 装好后管理程序在安装目录的 `nx_main/`，下文以 `D:\Data\MuMuPlayer\nx_main\MuMuManager.exe` 为例（记作 `MM`）。实例 0 就是「MuMu安卓设备」。
+
+```sh
+MM="D:/Data/MuMuPlayer/nx_main/MuMuManager.exe"
+
+# 1. 启动实例（命令秒回，系统起来还要 30~60 秒）
+"$MM" control -v 0 launch
+
+# 2. 等到真的开机完成，看到 "is_android_started": true 再往下走
+"$MM" info -v 0 | grep is_android_started
+
+# 3. 取模拟器 IP —— 桥接模式下每次启动都可能变，必须现查
+"$MM" sh -v 0 "ip -4 addr show | grep inet"
+#     inet 192.168.1.70/24 ... wlan0
+
+# 4. 宿主机连上去（adbd 在 5555 监听；16384 / 7555 是旧版本端口，连不上）
+adb connect 192.168.1.70:5555
+
+# 5. 装包并拉起
+adb -s 192.168.1.70:5555 install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb -s 192.168.1.70:5555 shell am start -n teikengstudio.xmpro/teikengstudio.xmpro.MainActivity
+```
+
+- `"$MM" adb -v 0 -c connect` 常报 `vm not ready, can not connect adb`，即使实例已经开机也一样；不要在这个命令上耗时间，直接走上面的 IP 直连。
+- MuMu 的系统是 `x86_64,arm64-v8a,x86`，自带 ARM 转译，所以只打 `arm64-v8a` 的 APK 能正常装、正常跑。别的模拟器若没有 ARM 支持会报 `INSTALL_FAILED_NO_MATCHING_ABIS`。
+- 关掉模拟器 Wi-Fi 会切断桥接，`adb` 立刻掉线且重启后端口不再监听；测断网请改用 `"$MM" sh -v 0 "<命令>"` 旁路执行。
+- 不需要 adb 的场合可以一直用 `"$MM" sh -v 0 "<shell 命令>"`，它在实例内部直接跑 shell。
+- 用完关机：`"$MM" control -v 0 shutdown`。
+
+### 安装到手机
+
+```sh
+adb devices                              # 确认设备号
+adb -s <设备号> install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+- `install -r` 覆盖安装保留数据；加 `-k` 卸载时保留数据（一般用不上）。
+- **锁屏 / 息屏时 `adb install` 会无限挂住、一句输出都没有**：ColorOS 不在锁屏弹安装确认窗，安装会话就这么等着。先解锁再装；不想解锁时走推送 + 提权安装，几百毫秒返回结果：
+
+  ```sh
+  MSYS_NO_PATHCONV=1 adb push <apk> /data/local/tmp/x.apk
+  adb shell su -c "pm install -r -t /data/local/tmp/x.apk"
+  ```
+
+  没 root 就只能解锁后在弹窗上点确认。判断是不是卡在这里：`adb shell dumpsys power | grep mWakefulness`，输出 `Dozing` 即锁屏。
+- `adb install --no-streaming` 能避免 USB 流通道僵住，但绕不过确认窗。
+- Git Bash / MSYS 会把 `/data/local/tmp` 改写成 `D:/Tool/Git/data/local/tmp`，远程路径前记得加 `MSYS_NO_PATHCONV=1`。
+- 本地包与 CI 产物同签名同包名，直接 `install -r` 覆盖即可，不用先卸载。只有历史遗留的 `teikengstudio.xmpro.debug` 包（旧版 debug 后缀）需要手动 `adb uninstall teikengstudio.xmpro.debug`。
+- 无线调试：手机开启「无线调试」后 `adb pair <ip>:<配对端口>`，再 `adb connect <ip>:<调试端口>`。
+
+### 常用调试命令
+
+```sh
+adb logcat -c                                       # 清日志
+adb logcat -s XMProQueue:V                          # 只看某个 tag
+adb exec-out screencap -p > shot.png                # 截图到本地
+adb shell dumpsys media_session                     # 看播放状态与媒体按键
+```
+
+运行期数据落在 `Android/data/teikengstudio.xmpro/files/xmpro/`（`state.json` 存状态、播放会话与队列，音频在 `xmpro/audio`），`adb shell cat` 只读不改即可查看。
 
 ## 许可
 

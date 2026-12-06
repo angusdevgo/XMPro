@@ -16,11 +16,11 @@ import java.io.File
  * Process-wide service graph. Everything is created lazily so an unused service
  * never touches disk, network or the keystore.
  */
-/** Trim points are stored per-thousand of the track; this caps each side. */
-const val MAX_SKIP_PERMILLE = 400
+/** Trim points are stored in seconds; this caps each side (3 minutes). */
+const val MAX_SKIP_SECONDS = 180
 
-/** Default trim per side when the feature is switched on: 3% of the track. */
-const val DEFAULT_SKIP_PERMILLE = 30
+/** Default trim per side when the feature is switched on: 15 seconds. */
+const val DEFAULT_SKIP_SECONDS = 15
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -643,18 +643,20 @@ class AppContainer(context: Context) {
     fun skipTrimEnabled(): Boolean = store.state().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("skipTrim", false) ?: false
 
-    fun introSkipPermille(): Int = store.state().optJSONObject("settings")
-        ?.optJSONObject("playback")?.optInt("introPermille", DEFAULT_SKIP_PERMILLE) ?: DEFAULT_SKIP_PERMILLE
+    fun introSkipSeconds(): Int = (store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optInt("introSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
+        .coerceIn(0, MAX_SKIP_SECONDS)
 
-    fun outroSkipPermille(): Int = store.state().optJSONObject("settings")
-        ?.optJSONObject("playback")?.optInt("outroPermille", DEFAULT_SKIP_PERMILLE) ?: DEFAULT_SKIP_PERMILLE
+    fun outroSkipSeconds(): Int = (store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optInt("outroSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
+        .coerceIn(0, MAX_SKIP_SECONDS)
 
     fun setSkipTrim(enabled: Boolean, intro: Int, outro: Int, mode: String) {
         store.transaction { state ->
             val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
             val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
-            val head = intro.coerceIn(0, MAX_SKIP_PERMILLE)
-            val tail = outro.coerceIn(0, MAX_SKIP_PERMILLE)
+            val head = intro.coerceIn(0, MAX_SKIP_SECONDS)
+            val tail = outro.coerceIn(0, MAX_SKIP_SECONDS)
             playback.put("skipTrim", enabled)
             playback.put(
                 "skipMode",
@@ -664,9 +666,8 @@ class AppContainer(context: Context) {
                     teikengstudio.xmpro.player.SmartSkip.MODE_SMART
                 },
             )
-            // Never trim past each other: at least a fifth of the track remains.
-            playback.put("introPermille", minOf(head, MAX_SKIP_PERMILLE - tail))
-            playback.put("outroPermille", minOf(tail, MAX_SKIP_PERMILLE - head))
+            playback.put("introSeconds", head)
+            playback.put("outroSeconds", tail)
         }
     }
 
