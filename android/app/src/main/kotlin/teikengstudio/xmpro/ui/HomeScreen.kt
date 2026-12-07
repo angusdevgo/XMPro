@@ -76,6 +76,7 @@ import teikengstudio.xmpro.model.HomeCategory
 import teikengstudio.xmpro.model.HomeCategoryGroup
 import teikengstudio.xmpro.model.HomeChannel
 import teikengstudio.xmpro.model.HomeSection
+import teikengstudio.xmpro.model.HomeSubcategory
 import teikengstudio.xmpro.model.Track
 
 @Composable
@@ -94,6 +95,9 @@ fun HomeScreen(
     onSelectSubcategory: (String?) -> Unit = {},
     onSelectCategorySort: (Int) -> Unit = {},
     onLoadMoreCategory: () -> Unit = {},
+    onSelectNovelSubcategory: (String?) -> Unit = {},
+    onSelectNovelSort: (Int) -> Unit = {},
+    onLoadMoreNovel: () -> Unit = {},
     onMoveChannel: (Int, Int) -> Unit = { _, _ -> },
     onHideChannel: (Int) -> Unit = {},
     onShowChannel: (Int) -> Unit = {},
@@ -103,6 +107,7 @@ fun HomeScreen(
 ) {
     var editingChannels by remember { mutableStateOf(false) }
     var pickingCategory by remember { mutableStateOf(false) }
+    var pickingNovelSub by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     ScrollHideEffect(listState, onBarsHidden)
     var query by remember { mutableStateOf(state.query) }
@@ -114,8 +119,23 @@ fun HomeScreen(
     val selectedCategory = remember(allCategories, state.selectedCategoryId) {
         allCategories.firstOrNull { it.id == state.selectedCategoryId } ?: allCategories.firstOrNull()
     }
+    val novelSubcategories = remember(allCategories) {
+        val raw = allCategories.firstOrNull { it.id == 3 }?.subcategories.orEmpty()
+        val priority = listOf(
+            "言情", "悬疑", "都市", "幻想", "武侠", "历史",
+            "男生最爱", "女生最爱", "仙侠幻想", "都市重生", "悬疑推理",
+            "历史纵横", "古风言情", "宫闱宅斗", "三体科幻", "出版小说",
+            "热门小说", "免费精选",
+        )
+        val byName = raw.associateBy { it.name }
+        val head = priority.mapNotNull { byName[it] }
+        val headNames = head.mapTo(mutableSetOf()) { it.name }
+        head + raw.filter { it.name !in headNames }
+    }
     val isRecommend = state.channelId == 2 ||
         state.channels.firstOrNull { it.pageId == state.channelId }?.title == "推荐"
+    val isNovel = state.channelId == 22 ||
+        state.channels.firstOrNull { it.pageId == state.channelId }?.title == "小说"
 
     Column(Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -207,10 +227,13 @@ fun HomeScreen(
                     ) {
                         items(state.tabs, key = { it.tabId }) { tab ->
                             PillChip(
-                                selected = tab.tabId == state.tabId,
+                                selected = tab.tabId == state.tabId && (!isNovel || state.novelSubcategory == null),
                                 label = tab.title,
                                 compact = true,
-                                onClick = { onSelectTab(tab.tabId) },
+                                onClick = {
+                                    if (isNovel) onSelectNovelSubcategory(null)
+                                    onSelectTab(tab.tabId)
+                                },
                             )
                         }
                     }
@@ -383,6 +406,72 @@ fun HomeScreen(
                             }
                         }
                     }
+                } else if (isNovel && novelSubcategories.isNotEmpty()) {
+                    item(key = "novel-category-header") {
+                        NovelCategoryHeader(
+                            subcategories = novelSubcategories,
+                            selectedSubcategory = state.novelSubcategory,
+                            sort = state.novelSort,
+                            loading = state.novelLoading,
+                            onSelectSubcategory = onSelectNovelSubcategory,
+                            onSelectSort = onSelectNovelSort,
+                            onOpenAll = { pickingNovelSub = true },
+                        )
+                    }
+                    if (state.novelSubcategory != null) {
+                        items(state.novelAlbums, key = { "novel-${it.id}" }) { album ->
+                            AlbumCard(
+                                album = album,
+                                stats = state.novelAlbumStats[album.id],
+                                rank = null,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                                onClick = { onOpenAlbum(album.id) },
+                            )
+                        }
+                        if (state.novelHasMore) {
+                            item(key = "novel-more") {
+                                LaunchedEffect(
+                                    state.novelPage,
+                                    state.novelSubcategory,
+                                    state.novelSort,
+                                ) { onLoadMoreNovel() }
+                                Box(
+                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (state.novelLoadingMore) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Text(
+                                            "上滑加载更多",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (state.novelAlbums.isNotEmpty()) {
+                            item(key = "novel-end") {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "没有更多了",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
+                            SectionBlock(section, onOpenAlbum)
+                        }
+                    }
                 } else {
                     itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
                         SectionBlock(section, onOpenAlbum)
@@ -390,6 +479,18 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (pickingNovelSub && novelSubcategories.isNotEmpty()) {
+        NovelSubcategorySheet(
+            subcategories = novelSubcategories,
+            selected = state.novelSubcategory,
+            onSelect = { name ->
+                pickingNovelSub = false
+                onSelectNovelSubcategory(name)
+            },
+            onDismiss = { pickingNovelSub = false },
+        )
     }
 
     if (pickingCategory && state.categoryGroups.isNotEmpty()) {
@@ -1168,3 +1269,159 @@ private fun CategoryPickerSheet(
 
 /** Unused import guard for colours referenced by previews. */
 private val transparent = Color.Transparent
+
+@Composable
+private fun NovelCategoryHeader(
+    subcategories: List<HomeSubcategory>,
+    selectedSubcategory: String?,
+    sort: Int,
+    loading: Boolean,
+    onSelectSubcategory: (String?) -> Unit,
+    onSelectSort: (Int) -> Unit,
+    onOpenAll: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "小说分类",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selectedSubcategory != null) {
+                    PillChip(
+                        selected = sort == 1,
+                        label = "热门",
+                        compact = true,
+                        onClick = { onSelectSort(1) },
+                    )
+                    PillChip(
+                        selected = sort == 2,
+                        label = "最新",
+                        compact = true,
+                        onClick = { onSelectSort(2) },
+                    )
+                }
+                Surface(
+                    onClick = onOpenAll,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.GridView,
+                            contentDescription = "全部题材",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "全部题材",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "novel-featured") {
+                PillChip(
+                    selected = selectedSubcategory == null,
+                    label = "精选",
+                    onClick = { onSelectSubcategory(null) },
+                )
+            }
+            items(subcategories, key = { it.id }) { sub ->
+                PillChip(
+                    selected = selectedSubcategory == sub.name,
+                    label = sub.name,
+                    onClick = { onSelectSubcategory(sub.name) },
+                )
+            }
+        }
+        if (loading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .height(2.dp)
+                    .clip(CircleShape),
+            )
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun NovelSubcategorySheet(
+    subcategories: List<HomeSubcategory>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "小说全部题材",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "共 ${subcategories.size} 个",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+        ) {
+            item {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PillChip(
+                        selected = selected == null,
+                        label = "精选",
+                        onClick = { onSelect(null) },
+                    )
+                    for (sub in subcategories) {
+                        PillChip(
+                            selected = selected == sub.name,
+                            label = sub.name,
+                            onClick = { onSelect(sub.name) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
