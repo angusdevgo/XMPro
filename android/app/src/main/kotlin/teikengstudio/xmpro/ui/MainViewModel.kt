@@ -25,6 +25,8 @@ import teikengstudio.xmpro.model.Album
 import teikengstudio.xmpro.model.AlbumPage
 import teikengstudio.xmpro.model.FavoritePage
 import teikengstudio.xmpro.model.HistoryRecord
+import teikengstudio.xmpro.model.HomeAlbumStats
+import teikengstudio.xmpro.model.HomeCategoryGroup
 import teikengstudio.xmpro.model.HomeChannel
 import teikengstudio.xmpro.model.HomeSection
 import teikengstudio.xmpro.model.HomeTab
@@ -89,6 +91,16 @@ data class UiState(
     val sections: List<HomeSection> = emptyList(),
     val homeLoading: Boolean = false,
     val homeError: String? = null,
+    val categoryGroups: List<HomeCategoryGroup> = emptyList(),
+    val selectedCategoryId: Int = 3,
+    val selectedSubcategory: String? = null,
+    val categorySort: Int = 1,
+    val categoryAlbums: List<Album> = emptyList(),
+    val categoryAlbumStats: Map<String, HomeAlbumStats> = emptyMap(),
+    val categoryPage: Int = 0,
+    val categoryHasMore: Boolean = false,
+    val categoryLoading: Boolean = false,
+    val categoryLoadingMore: Boolean = false,
     val subscriptions: List<SubscriptionItem> = emptyList(),
     val moreSubscriptions: Boolean = false,
     val updates: List<UpdateItem> = emptyList(),
@@ -376,6 +388,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     // -------------------------------------------------------------------- home
 
+    private var categorySeq = 0L
+
     fun loadHome() {
         _state.update { it.copy(homeLoading = it.channels.isEmpty(), homeError = null) }
         viewModelScope.launch {
@@ -392,6 +406,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     it.copy(channels = visible, hiddenChannels = hidden, channelId = selected)
                 }
                 loadChannel(experience, selected, null)
+                loadCategoriesAndFirstPage(experience)
             } catch (error: Exception) {
                 _state.update { it.copy(homeLoading = false, homeError = describe(error)) }
             }
@@ -509,7 +524,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 _state.update {
                     it.copy(
                         sections = content.sections,
-                        tabs = content.tabs.ifEmpty { it.tabs },
+                        tabs = if (tabId == null) content.tabs else content.tabs.ifEmpty { it.tabs },
                         tabId = selectedTab,
                         homeLoading = false,
                         homeError = null,
@@ -518,6 +533,180 @@ class MainViewModel(private val context: Context, private val container: AppCont
             } catch (error: Exception) {
                 _state.update {
                     it.copy(homeLoading = false, homeError = describe(error), sections = emptyList())
+                }
+            }
+        }
+    }
+
+    private fun loadCategoriesAndFirstPage(experience: XmlyExperience) {
+        viewModelScope.launch {
+            val currentGroups = _state.value.categoryGroups
+            val groups = if (currentGroups.isNotEmpty()) {
+                currentGroups
+            } else {
+                runCatching { withContext(Dispatchers.IO) { experience.categories() } }
+                    .getOrDefault(emptyList())
+            }
+            if (groups.isEmpty()) return@launch
+            val allCats = groups.flatMap { it.categories }
+            val activeId = _state.value.selectedCategoryId.takeIf { id -> allCats.any { it.id == id } }
+                ?: allCats.firstOrNull { it.id == 3 }?.id
+                ?: allCats.first().id
+            _state.update {
+                it.copy(
+                    categoryGroups = groups,
+                    selectedCategoryId = activeId,
+                )
+            }
+            fetchCategoryAlbums(
+                categoryId = activeId,
+                subcategory = _state.value.selectedSubcategory,
+                sort = _state.value.categorySort,
+                page = 1,
+                append = false,
+            )
+        }
+    }
+
+    fun selectCategory(categoryId: Int) {
+        if (categoryId <= 0) return
+        if (_state.value.selectedCategoryId == categoryId && _state.value.selectedSubcategory == null && _state.value.categoryAlbums.isNotEmpty()) {
+            return
+        }
+        _state.update {
+            it.copy(
+                selectedCategoryId = categoryId,
+                selectedSubcategory = null,
+                categoryAlbums = emptyList(),
+                categoryAlbumStats = emptyMap(),
+                categoryPage = 0,
+                categoryHasMore = false,
+                categoryLoading = true,
+                categoryLoadingMore = false,
+            )
+        }
+        fetchCategoryAlbums(
+            categoryId = categoryId,
+            subcategory = null,
+            sort = _state.value.categorySort,
+            page = 1,
+            append = false,
+        )
+    }
+
+    fun selectSubcategory(subcategory: String?) {
+        if (_state.value.selectedSubcategory == subcategory && _state.value.categoryAlbums.isNotEmpty()) return
+        val categoryId = _state.value.selectedCategoryId
+        _state.update {
+            it.copy(
+                selectedSubcategory = subcategory,
+                categoryAlbums = emptyList(),
+                categoryAlbumStats = emptyMap(),
+                categoryPage = 0,
+                categoryHasMore = false,
+                categoryLoading = true,
+                categoryLoadingMore = false,
+            )
+        }
+        fetchCategoryAlbums(
+            categoryId = categoryId,
+            subcategory = subcategory,
+            sort = _state.value.categorySort,
+            page = 1,
+            append = false,
+        )
+    }
+
+    fun selectCategorySort(sort: Int) {
+        if (_state.value.categorySort == sort) return
+        val current = _state.value
+        _state.update {
+            it.copy(
+                categorySort = sort,
+                categoryAlbums = emptyList(),
+                categoryAlbumStats = emptyMap(),
+                categoryPage = 0,
+                categoryHasMore = false,
+                categoryLoading = true,
+                categoryLoadingMore = false,
+            )
+        }
+        fetchCategoryAlbums(
+            categoryId = current.selectedCategoryId,
+            subcategory = current.selectedSubcategory,
+            sort = sort,
+            page = 1,
+            append = false,
+        )
+    }
+
+    fun loadMoreCategoryAlbums() {
+        val current = _state.value
+        if (current.categoryLoading || current.categoryLoadingMore || !current.categoryHasMore) return
+        if (current.selectedCategoryId <= 0) return
+        _state.update { it.copy(categoryLoadingMore = true) }
+        fetchCategoryAlbums(
+            categoryId = current.selectedCategoryId,
+            subcategory = current.selectedSubcategory,
+            sort = current.categorySort,
+            page = current.categoryPage + 1,
+            append = true,
+        )
+    }
+
+    private fun fetchCategoryAlbums(
+        categoryId: Int,
+        subcategory: String?,
+        sort: Int,
+        page: Int,
+        append: Boolean,
+    ) {
+        val seq = ++categorySeq
+        if (!append) {
+            _state.update { it.copy(categoryLoading = true) }
+        }
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val experience = XmlyExperience(container.client(container.activeAccount))
+                    experience.categoryAlbums(
+                        categoryId = categoryId,
+                        subcategory = subcategory,
+                        sort = sort,
+                        page = page,
+                        pageSize = 20,
+                    )
+                }
+                if (seq != categorySeq) return@launch
+                _state.update { current ->
+                    val mergedAlbums = if (append) {
+                        val existing = current.categoryAlbums.mapTo(mutableSetOf()) { it.id }
+                        current.categoryAlbums + result.albums.filter { existing.add(it.id) }
+                    } else {
+                        result.albums
+                    }
+                    val mergedStats = if (append) {
+                        current.categoryAlbumStats + result.stats
+                    } else {
+                        result.stats
+                    }
+                    current.copy(
+                        categoryAlbums = mergedAlbums,
+                        categoryAlbumStats = mergedStats,
+                        categoryPage = page,
+                        categoryHasMore = result.hasMore,
+                        categoryLoading = false,
+                        categoryLoadingMore = false,
+                    )
+                }
+            } catch (_: Exception) {
+                if (seq != categorySeq) return@launch
+                _state.update {
+                    it.copy(
+                        categoryLoading = false,
+                        categoryLoadingMore = false,
+                        categoryHasMore = if (append) false else it.categoryHasMore,
+                    )
                 }
             }
         }

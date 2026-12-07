@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -69,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import teikengstudio.xmpro.model.Album
 import teikengstudio.xmpro.model.HomeAlbumStats
+import teikengstudio.xmpro.model.HomeCategory
+import teikengstudio.xmpro.model.HomeCategoryGroup
 import teikengstudio.xmpro.model.HomeChannel
 import teikengstudio.xmpro.model.HomeSection
 import teikengstudio.xmpro.model.Track
@@ -85,6 +90,10 @@ fun HomeScreen(
     onPlay: (Track) -> Unit,
     onSelectChannel: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
+    onSelectCategory: (Int) -> Unit = {},
+    onSelectSubcategory: (String?) -> Unit = {},
+    onSelectCategorySort: (Int) -> Unit = {},
+    onLoadMoreCategory: () -> Unit = {},
     onMoveChannel: (Int, Int) -> Unit = { _, _ -> },
     onHideChannel: (Int) -> Unit = {},
     onShowChannel: (Int) -> Unit = {},
@@ -93,11 +102,20 @@ fun HomeScreen(
     onBarsHidden: (Boolean) -> Unit = {},
 ) {
     var editingChannels by remember { mutableStateOf(false) }
+    var pickingCategory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     ScrollHideEffect(listState, onBarsHidden)
     var query by remember { mutableStateOf(state.query) }
     val keyboard = LocalSoftwareKeyboardController.current
     val showingSearch = state.query.isNotEmpty()
+    val allCategories = remember(state.categoryGroups) {
+        state.categoryGroups.flatMap { it.categories }
+    }
+    val selectedCategory = remember(allCategories, state.selectedCategoryId) {
+        allCategories.firstOrNull { it.id == state.selectedCategoryId } ?: allCategories.firstOrNull()
+    }
+    val isRecommend = state.channelId == 2 ||
+        state.channels.firstOrNull { it.pageId == state.channelId }?.title == "推荐"
 
     Column(Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -302,11 +320,87 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(state.sections, key = { it.title }) { section ->
+                itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
                     SectionBlock(section, onOpenAlbum)
+                }
+                if (isRecommend && allCategories.isNotEmpty()) {
+                    item(key = "category-header") {
+                        CategoryDiscoveryHeader(
+                            categories = allCategories,
+                            selectedCategory = selectedCategory,
+                            selectedSubcategory = state.selectedSubcategory,
+                            sort = state.categorySort,
+                            loading = state.categoryLoading,
+                            onSelectCategory = onSelectCategory,
+                            onSelectSubcategory = onSelectSubcategory,
+                            onSelectSort = onSelectCategorySort,
+                            onOpenAll = { pickingCategory = true },
+                        )
+                    }
+                    items(state.categoryAlbums, key = { "cat-${it.id}" }) { album ->
+                        AlbumCard(
+                            album = album,
+                            stats = state.categoryAlbumStats[album.id],
+                            rank = null,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                            onClick = { onOpenAlbum(album.id) },
+                        )
+                    }
+                    if (state.categoryHasMore) {
+                        item(key = "category-more") {
+                            LaunchedEffect(
+                                state.categoryPage,
+                                state.selectedCategoryId,
+                                state.selectedSubcategory,
+                                state.categorySort,
+                            ) { onLoadMoreCategory() }
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.categoryLoadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Text(
+                                        "上滑加载更多",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (state.categoryAlbums.isNotEmpty()) {
+                        item(key = "category-end") {
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "没有更多了",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (pickingCategory && state.categoryGroups.isNotEmpty()) {
+        CategoryPickerSheet(
+            groups = state.categoryGroups,
+            selectedId = selectedCategory?.id ?: 0,
+            onSelect = { id ->
+                pickingCategory = false
+                onSelectCategory(id)
+            },
+            onDismiss = { pickingCategory = false },
+        )
     }
 
     if (editingChannels) {
@@ -884,10 +978,191 @@ fun formatDuration(seconds: Double): String {
     }
 }
 
-fun count(value: Int): String = when {
-    value >= 100_000_000 -> "%.1f亿".format(value / 100_000_000.0)
-    value >= 10_000 -> "%.1f万".format(value / 10_000.0)
+fun count(value: Long): String = when {
+    value >= 100_000_000L -> "%.1f亿".format(value / 100_000_000.0)
+    value >= 10_000L -> "%.1f万".format(value / 10_000.0)
     else -> value.toString()
+}
+
+fun count(value: Int): String = count(value.toLong())
+
+@Composable
+private fun CategoryDiscoveryHeader(
+    categories: List<HomeCategory>,
+    selectedCategory: HomeCategory?,
+    selectedSubcategory: String?,
+    sort: Int,
+    loading: Boolean,
+    onSelectCategory: (Int) -> Unit,
+    onSelectSubcategory: (String?) -> Unit,
+    onSelectSort: (Int) -> Unit,
+    onOpenAll: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "分类发现",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillChip(
+                    selected = sort == 1,
+                    label = "热门",
+                    compact = true,
+                    onClick = { onSelectSort(1) },
+                )
+                PillChip(
+                    selected = sort == 2,
+                    label = "最新",
+                    compact = true,
+                    onClick = { onSelectSort(2) },
+                )
+                Surface(
+                    onClick = onOpenAll,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.GridView,
+                            contentDescription = "全部分类",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "全部分类",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(categories, key = { it.id }) { category ->
+                PillChip(
+                    selected = category.id == selectedCategory?.id,
+                    label = category.name,
+                    onClick = { onSelectCategory(category.id) },
+                )
+            }
+        }
+        val subcategories = selectedCategory?.subcategories.orEmpty()
+        if (subcategories.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item(key = "sub-all") {
+                    PillChip(
+                        selected = selectedSubcategory == null,
+                        label = "全部",
+                        compact = true,
+                        onClick = { onSelectSubcategory(null) },
+                    )
+                }
+                items(subcategories, key = { it.id }) { sub ->
+                    PillChip(
+                        selected = selectedSubcategory == sub.name,
+                        label = sub.name,
+                        compact = true,
+                        onClick = { onSelectSubcategory(sub.name) },
+                    )
+                }
+            }
+        }
+        if (loading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .height(2.dp)
+                    .clip(CircleShape),
+            )
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryPickerSheet(
+    groups: List<HomeCategoryGroup>,
+    selectedId: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "全部分类",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "共 ${groups.sumOf { it.categories.size }} 个",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(groups, key = { it.id }) { group ->
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        group.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (cat in group.categories) {
+                            PillChip(
+                                selected = cat.id == selectedId,
+                                label = cat.name,
+                                onClick = { onSelect(cat.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Unused import guard for colours referenced by previews. */
