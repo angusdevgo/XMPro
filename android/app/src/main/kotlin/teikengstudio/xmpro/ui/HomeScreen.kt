@@ -320,9 +320,6 @@ fun HomeScreen(
                     }
                 }
             } else {
-                itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
-                    SectionBlock(section, onOpenAlbum)
-                }
                 if (isRecommend && allCategories.isNotEmpty()) {
                     item(key = "category-header") {
                         CategoryDiscoveryHeader(
@@ -385,6 +382,10 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                } else {
+                    itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
+                        SectionBlock(section, onOpenAlbum)
                     }
                 }
             }
@@ -998,7 +999,7 @@ private fun CategoryDiscoveryHeader(
     onSelectSort: (Int) -> Unit,
     onOpenAll: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
