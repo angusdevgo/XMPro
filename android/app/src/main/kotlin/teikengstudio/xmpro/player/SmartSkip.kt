@@ -45,7 +45,7 @@ object SmartSkip {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setAudioProcessorChain(
                     DefaultAudioSink.DefaultAudioProcessorChain(
-                        emptyArray<androidx.media3.common.audio.AudioProcessor>(),
+                        arrayOf<androidx.media3.common.audio.AudioProcessor>(EffectBus.dsp),
                         silence,
                         androidx.media3.common.audio.SonicAudioProcessor(),
                     ),

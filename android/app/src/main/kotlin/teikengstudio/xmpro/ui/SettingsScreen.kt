@@ -232,6 +232,7 @@ fun UpdatePromptDialog(
  * "我的" tab: the personal summary on top, then one page per topic. Every page
  * keeps the same rounded card grouping so the whole tab reads as one surface.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: UiState,
@@ -448,12 +449,38 @@ fun SettingsScreen(
                             }
                             SettingsGroup {
                                 GroupTitle("音效")
-                                ChoiceRow(
-                                    options = teikengstudio.xmpro.player.EffectPreset.entries
-                                        .map { it.id to it.label },
-                                    selected = state.effectPreset,
-                                    onSelect = onEffect,
-                                )
+                                androidx.compose.foundation.layout.FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    for (option in teikengstudio.xmpro.player.EffectPreset.entries) {
+                                        val active = state.effectPreset == option.id
+                                        Surface(
+                                            onClick = { onEffect(option.id) },
+                                            shape = RoundedCornerShape(50),
+                                            color = if (active) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                        ) {
+                                            Text(
+                                                option.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (active) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            )
+                                        }
+                                    }
+                                }
                                 if (state.effectPreset != teikengstudio.xmpro.player.EffectPreset.Off.id) {
                                     Row(
                                         Modifier
@@ -479,7 +506,7 @@ fun SettingsScreen(
                                     }
                                 }
                                 Text(
-                                    "音效由系统音频效果实现，部分机型不支持某一档时会自动跳过。",
+                                    "内置软件 DSP 实时音效引擎，切换预设与调节强度即时生效。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),

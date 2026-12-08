@@ -433,6 +433,38 @@ class XmlyClient(
         if (id.isEmpty()) throw XmlyException("invalid_track", "声音编号无效", definitive = true)
         val size = pageSize.coerceIn(1, MAX_COMMENT_PAGE_SIZE)
         paging(page, size, MAX_COMMENT_PAGE_SIZE)
+        // Prefer Ximalaya's official mobile comment endpoint (works reliably even when web is throttled).
+        val mobilePage = runCatching {
+            val cookie = mainAppCookie() ?: ANONYMOUS_MAIN_APP_COOKIE
+            val payload = http.get(
+                mobile,
+                "/comment-mobile/v1/track/comment",
+                query = mapOf(
+                    "trackId" to id,
+                    "pageId" to page.toString(),
+                    "pageSize" to size.toString(),
+                ),
+                headers = mapOf(
+                    "User-Agent" to MAIN_APP_UA,
+                    "Cookie" to cookie,
+                ),
+            )
+            val commentNode = payload.optJSONObject("comment") ?: org.json.JSONObject()
+            val list = commentNode.optJSONArray("list") ?: org.json.JSONArray()
+            val comments = ArrayList<Comment>(list.length())
+            for (index in 0 until list.length()) {
+                commentFromApi(list.optJSONObject(index))?.let { comments.add(it) }
+            }
+            CommentPage(
+                comments = comments,
+                page = commentNode.optInt("pageId", page).coerceAtLeast(1),
+                totalPages = commentNode.optInt("maxPageId", 0),
+                total = commentNode.optInt("totalCount", comments.size),
+            )
+        }.getOrNull()
+        if (mobilePage != null && (mobilePage.comments.isNotEmpty() || mobilePage.total > 0)) {
+            return mobilePage
+        }
         val payload = request(
             method = "GET",
             origin = searchOrigin,

@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,7 +38,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import teikengstudio.xmpro.model.Comment
 
 /** One normalized comment ready to float across the cover artwork. */
@@ -111,9 +111,14 @@ class DanmakuEngine(
         preferredLane = 0
     }
 
-    fun step(dtSeconds: Float, measureWidth: (DanmakuEntry) -> Float) {
-        if (laneCount <= 0 || containerWidthPx <= 0f) return
+    /**
+     * Advances active pills by [dtSeconds] and spawns new ones when lanes are free.
+     * Returns `true` if the active item list membership changed (spawned or pruned).
+     */
+    fun step(dtSeconds: Float, measureWidth: (DanmakuEntry) -> Float): Boolean {
+        if (laneCount <= 0 || containerWidthPx <= 0f) return false
         val dt = dtSeconds.coerceIn(0f, 0.05f)
+        var membershipChanged = false
 
         // Advance active items and prune ones that have fully exited on the left.
         var idx = _active.size - 1
@@ -122,25 +127,28 @@ class DanmakuEngine(
             item.xPx -= item.speedPxPerSec * dt
             if (item.xPx + item.widthPx < -16f) {
                 _active.removeAt(idx)
+                membershipChanged = true
             }
             idx--
         }
 
-        if (entries.isEmpty()) return
+        if (entries.isEmpty()) return membershipChanged
         cooldownSec = (cooldownSec - dt).coerceAtLeast(0f)
-        if (cooldownSec > 0f) return
+        if (cooldownSec > 0f) return membershipChanged
 
         val entry = entries[cursor]
         val width = measureWidth(entry).coerceAtLeast(32f)
-        val lane = pickAvailableLane(width) ?: return
+        val lane = pickAvailableLane(width) ?: return membershipChanged
         val speed = speedFor(lane, width)
+        // Place the very first pill slightly inside the right edge so it is immediately visible.
+        val startX = if (spawnedTotal == 0) containerWidthPx * 0.72f else containerWidthPx + 6f
 
         _active.add(
             ActiveDanmaku(
                 uid = nextUid++,
                 entry = entry,
                 lane = lane,
-                xPx = containerWidthPx + 8f,
+                xPx = startX,
                 widthPx = width,
                 speedPxPerSec = speed,
             ),
@@ -148,7 +156,8 @@ class DanmakuEngine(
         cursor = (cursor + 1) % entries.size
         preferredLane = (lane + 1) % laneCount
         spawnedTotal++
-        cooldownSec = if (spawnedTotal <= 2) 0.48f else 0.92f
+        cooldownSec = if (spawnedTotal <= 2) 0.45f else 0.90f
+        return true
     }
 
     private fun speedFor(lane: Int, widthPx: Float): Float {
@@ -179,7 +188,7 @@ class DanmakuEngine(
         if (newSpeed <= last.speedPxPerSec) return true
         // Ensure the faster newcomer will not overtake the preceding item before it exits.
         val timeForLastToExit = (tailX + 16f).coerceAtLeast(0f) / last.speedPxPerSec
-        val newHeadAtExit = (containerWidthPx + 8f) - newSpeed * timeForLastToExit
+        val newHeadAtExit = (containerWidthPx + 6f) - newSpeed * timeForLastToExit
         return newHeadAtExit >= minGapPx * 0.5f
     }
 }
@@ -224,25 +233,29 @@ fun CoverDanmakuOverlay(
             )
         }
         val widthCache = remember(trackKey, entries) { HashMap<String, Float>() }
+        var listVersion by remember { mutableIntStateOf(0) }
         var frameTick by remember { mutableLongStateOf(0L) }
+
+        val measureEntry: (DanmakuEntry) -> Float = { entry ->
+            widthCache.getOrPut(entry.id) {
+                val measured = textMeasurer.measure(
+                    text = entry.text,
+                    style = textStyle,
+                    maxLines = 1,
+                ).size.width.toFloat()
+                measured + pillHorizontalPadPx + if (entry.highlighted) highlightDotPadPx else 0f
+            }
+        }
 
         LaunchedEffect(trackKey, entries, enabled, engine) {
             if (enabled && entries.isNotEmpty()) {
                 engine.reset(entries)
-                // Seed the first pill immediately so opening the player feels responsive.
-                engine.step(0f) { entry ->
-                    widthCache.getOrPut(entry.id) {
-                        val measured = textMeasurer.measure(
-                            text = entry.text,
-                            style = textStyle,
-                            maxLines = 1,
-                        ).size.width.toFloat()
-                        measured + pillHorizontalPadPx + if (entry.highlighted) highlightDotPadPx else 0f
-                    }
-                }
+                // Seed the first pill immediately inside the right edge so it is visible right away.
+                engine.step(0f, measureEntry)
             } else {
                 engine.reset(emptyList())
             }
+            listVersion++
             frameTick++
         }
 
@@ -253,15 +266,8 @@ fun CoverDanmakuOverlay(
                 withFrameNanos { frameNanos ->
                     if (lastNanos != 0L) {
                         val dt = (frameNanos - lastNanos) / 1_000_000_000f
-                        engine.step(dt) { entry ->
-                            widthCache.getOrPut(entry.id) {
-                                val measured = textMeasurer.measure(
-                                    text = entry.text,
-                                    style = textStyle,
-                                    maxLines = 1,
-                                ).size.width.toFloat()
-                                measured + pillHorizontalPadPx + if (entry.highlighted) highlightDotPadPx else 0f
-                            }
+                        if (engine.step(dt, measureEntry)) {
+                            listVersion++
                         }
                         frameTick = frameNanos
                     }
@@ -271,9 +277,7 @@ fun CoverDanmakuOverlay(
         }
 
         if (enabled && entries.isNotEmpty()) {
-            // Read frameTick so Compose redraws translated positions each frame.
-            @Suppress("UNUSED_EXPRESSION")
-            frameTick
+            val snapshot = remember(listVersion, engine) { engine.active.toList() }
             val topPadPx = heightPx * 0.08f
             val usableHeightPx = (heightPx * 0.84f).coerceAtLeast(1f)
             val laneStridePx = usableHeightPx / laneCount
@@ -295,7 +299,7 @@ fun CoverDanmakuOverlay(
                         )
                     },
             ) {
-                for (item in engine.active) {
+                for (item in snapshot) {
                     key(item.uid) {
                         val laneY = topPadPx + item.lane * laneStridePx
                         DanmakuPill(
@@ -305,7 +309,10 @@ fun CoverDanmakuOverlay(
                                 .align(Alignment.TopStart)
                                 .wrapContentWidth(unbounded = true, align = Alignment.Start)
                                 .graphicsLayer {
-                                    translationX = item.xPx
+                                    // Read frameTick inside graphicsLayer so draw-phase updates every frame
+                                    // and cannot be stripped by R8 or skipped by recomposition.
+                                    val tickBias = (frameTick and 0L).toFloat()
+                                    translationX = item.xPx + tickBias
                                     translationY = laneY
                                 },
                         )

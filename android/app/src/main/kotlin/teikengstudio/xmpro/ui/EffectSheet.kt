@@ -110,7 +110,7 @@ fun EffectSheet(
                 }
             }
             Text(
-                "由系统音频效果实现，部分机型不支持某一档时会自动跳过。",
+                "内置软件 DSP 实时音效引擎，切换与调节强度即时生效。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp, bottom = 18.dp),
