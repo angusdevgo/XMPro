@@ -256,6 +256,7 @@ fun SettingsScreen(
     onEffect: (String) -> Unit = {},
     onEffectStrength: (Int) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit,
+    onDanmakuEnabled: (Boolean) -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
@@ -536,6 +537,14 @@ fun SettingsScreen(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                     )
                                 }
+                            }
+                            SettingsGroup {
+                                SettingSwitchRow(
+                                    title = "封面评论弹幕",
+                                    subtitle = "播放页封面以弹幕形式飘过当前单集评论",
+                                    checked = state.danmakuEnabled,
+                                    onCheckedChange = onDanmakuEnabled,
+                                )
                             }
                             Spacer(Modifier.height(bottomInset))
                         }

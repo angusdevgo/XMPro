@@ -212,6 +212,10 @@ data class UiState(
     val commentsPage: Int = 0,
     val commentsTotal: Int = 0,
     val commentsHasMore: Boolean = false,
+    /** Cover danmaku overlay for the currently playing episode. */
+    val danmakuEnabled: Boolean = true,
+    val danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
+    val danmakuTrackNumber: String = "",
 )
 
 /**
@@ -301,6 +305,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             skipTrimMode = container.skipTrimMode(),
             introSkipSeconds = container.introSkipSeconds(),
             outroSkipSeconds = container.outroSkipSeconds(),
+            danmakuEnabled = container.danmakuEnabled(),
             dynamicColor = container.dynamicColor(),
             seedColor = container.seedColor(),
         ),
@@ -1272,6 +1277,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     _state.update {
                         it.copy(playing = played, playingQuality = label, restoredSession = false)
                     }
+                    prefetchDanmaku(played.number)
                     publishQueue()
                     persistSession(startAt.toLong())
                     // Whatever the entry point was, the play list becomes the
@@ -1485,6 +1491,62 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
     }
 
+    private val danmakuCache = LinkedHashMap<String, List<teikengstudio.xmpro.model.Comment>>()
+    private var danmakuJob: Job? = null
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        container.setDanmakuEnabled(enabled)
+        _state.update { it.copy(danmakuEnabled = enabled) }
+        if (enabled) {
+            val number = _state.value.playing?.number.orEmpty()
+            if (number.isNotEmpty() && _state.value.danmakuTrackNumber != number) {
+                prefetchDanmaku(number)
+            }
+        } else {
+            danmakuJob?.cancel()
+            danmakuJob = null
+        }
+    }
+
+    private fun prefetchDanmaku(number: String) {
+        if (number.isEmpty() || !_state.value.danmakuEnabled) return
+        danmakuCache[number]?.let { cached ->
+            _state.update { it.copy(danmakuComments = cached, danmakuTrackNumber = number) }
+            return
+        }
+        danmakuJob?.cancel()
+        _state.update {
+            if (it.danmakuTrackNumber == number) it
+            else it.copy(danmakuComments = emptyList(), danmakuTrackNumber = number)
+        }
+        val identity = container.activeAccount
+        danmakuJob = viewModelScope.launch {
+            val fetched = runCatching {
+                withContext(Dispatchers.IO) {
+                    container.client(identity).trackComments(number, page = 1, pageSize = 30)
+                }
+            }.getOrNull() ?: return@launch
+            cacheDanmaku(number, fetched.comments)
+            _state.update { state ->
+                if (state.playing?.number == number) {
+                    state.copy(danmakuComments = fetched.comments, danmakuTrackNumber = number)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    private fun cacheDanmaku(number: String, list: List<teikengstudio.xmpro.model.Comment>) {
+        if (number.isEmpty()) return
+        danmakuCache.remove(number)
+        danmakuCache[number] = list
+        while (danmakuCache.size > 30) {
+            val oldest = danmakuCache.keys.firstOrNull() ?: break
+            danmakuCache.remove(oldest)
+        }
+    }
+
     // ------------------------------------------------------------------ comments
 
     /** Opens the comment sheet for whatever is playing. */
@@ -1525,7 +1587,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 val result = withContext(Dispatchers.IO) {
                     container.client(identity).trackComments(number, page)
                 }
+                if (page <= 1) cacheDanmaku(number, result.comments)
                 _state.update { state ->
+                    val syncDanmaku = page <= 1 && state.playing?.number == number
                     state.copy(
                         comments = if (page <= 1) result.comments else state.comments + result.comments,
                         commentsPage = result.page,
@@ -1533,6 +1597,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         commentsHasMore = result.hasMore,
                         commentsLoading = false,
                         commentsError = null,
+                        danmakuComments = if (syncDanmaku) result.comments else state.danmakuComments,
+                        danmakuTrackNumber = if (syncDanmaku) number else state.danmakuTrackNumber,
                     )
                 }
             } catch (error: Exception) {
@@ -1871,6 +1937,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
         _position.value = session.positionMs
         publishQueue()
+        prefetchDanmaku(session.track.number)
     }
 
     /** Writes the snapshot the next launch restores the bar from. */
@@ -1916,7 +1983,15 @@ class MainViewModel(private val context: Context, private val container: AppCont
         queueAlbumTotal = 0
         _position.value = 0L
         runCatching { container.savePlaySession(null) }
-        _state.update { it.copy(playing = null, restoredSession = false, queueLoading = false) }
+        _state.update {
+            it.copy(
+                playing = null,
+                restoredSession = false,
+                queueLoading = false,
+                danmakuComments = emptyList(),
+                danmakuTrackNumber = "",
+            )
+        }
         PlaybackQueueBridge.publish(PlaybackQueueBridge.Snapshot(index = 0, size = 0))
         PlaybackQueueBridge.notifyTransitionFinished()
     }
@@ -2270,6 +2345,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     skipTrimMode = container.skipTrimMode(),
                     introSkipSeconds = container.introSkipSeconds(),
                     outroSkipSeconds = container.outroSkipSeconds(),
+                    danmakuEnabled = container.danmakuEnabled(),
                 )
             }
         }

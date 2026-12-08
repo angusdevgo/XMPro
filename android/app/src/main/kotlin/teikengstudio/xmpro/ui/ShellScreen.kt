@@ -257,6 +257,7 @@ fun ShellScreen(
                         onEffect = viewModel::setEffect,
                         onEffectStrength = viewModel::setEffectStrength,
                         onSkipTrim = viewModel::setSkipTrim,
+                        onDanmakuEnabled = viewModel::setDanmakuEnabled,
                         onCheckUpdate = viewModel::checkUpdate,
                         onDownloadUpdate = viewModel::downloadUpdate,
                         onInstallUpdate = viewModel::installUpdate,
@@ -404,6 +405,7 @@ fun ShellScreen(
                         viewModel.openAlbum(albumId)
                     },
                     onSkipTrim = viewModel::setSkipTrim,
+                    onToggleDanmaku = { viewModel.setDanmakuEnabled(!state.danmakuEnabled) },
                     onDownload = { quality -> state.playing?.let { viewModel.downloadTracks(listOf(it), quality) } },
                     commentsOpen = state.commentsOpen,
                     comments = state.comments,

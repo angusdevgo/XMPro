@@ -123,6 +123,7 @@ fun PlayerSheet(
     onQueueRange: (Int?, Int?) -> Unit = { _, _ -> },
     onOpenAlbum: (String) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onToggleDanmaku: () -> Unit = {},
     onDownload: (String?) -> Unit = {},
     commentsOpen: Boolean = false,
     comments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
@@ -305,6 +306,13 @@ fun PlayerSheet(
                             coverUrl = track?.coverUrl,
                             size = coverSize,
                             isPlaying = state.isPlaying,
+                            trackKey = track?.number.orEmpty(),
+                            danmakuComments = if (state.danmakuTrackNumber == track?.number) {
+                                state.danmakuComments
+                            } else {
+                                emptyList()
+                            },
+                            danmakuEnabled = state.danmakuEnabled,
                         )
                     }
 
@@ -576,16 +584,18 @@ fun PlayerSheet(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
+                            // Tap toggles cover danmaku; long press opens the full comments sheet.
                             PlayerToolAction(
-                                label = "评论",
-                                active = false,
+                                label = "弹幕",
+                                active = state.danmakuEnabled,
                                 enabled = track != null,
-                                onClick = onOpenComments,
+                                onClick = onToggleDanmaku,
+                                onLongClick = onOpenComments,
                                 modifier = Modifier.weight(1f),
                             ) { contentColor ->
                                 Icon(
                                     Icons.Filled.ChatBubbleOutline,
-                                    contentDescription = "评论",
+                                    contentDescription = "弹幕",
                                     tint = contentColor,
                                     modifier = Modifier.size(20.dp),
                                 )
@@ -973,6 +983,9 @@ private fun PlayerArtwork(
     coverUrl: String?,
     size: Dp,
     isPlaying: Boolean,
+    trackKey: String = "",
+    danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
+    danmakuEnabled: Boolean = false,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.93f,
@@ -1027,6 +1040,12 @@ private fun PlayerArtwork(
                 )
             }
         }
+        CoverDanmakuOverlay(
+            trackKey = trackKey,
+            comments = danmakuComments,
+            enabled = danmakuEnabled,
+            isPlaying = isPlaying,
+        )
     }
 }
 

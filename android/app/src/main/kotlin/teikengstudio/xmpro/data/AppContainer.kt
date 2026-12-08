@@ -674,6 +674,18 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Whether episode comments float across the player artwork as danmaku. */
+    fun danmakuEnabled(): Boolean = store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optBoolean("danmaku", true) ?: true
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            playback.put("danmaku", enabled)
+        }
+    }
+
     /** Home channel order and the channels the user hid, as stored. */
     fun channelPreferences(): Pair<List<Int>, Set<Int>> {
         val node = store.state().optJSONObject("settings")?.optJSONObject("homeChannels")
