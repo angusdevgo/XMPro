@@ -488,7 +488,7 @@ fun SettingsScreen(
                                 SettingSwitchRow(
                                     title = "跳过头尾",
                                     subtitle = if (smart) {
-                                        "自动跳过开头的空白与结尾的静音"
+                                        "优先按喜马拉雅官方推荐位置自动跳过片头片尾"
                                     } else {
                                         "按固定秒数跳过开头与结尾"
                                     },

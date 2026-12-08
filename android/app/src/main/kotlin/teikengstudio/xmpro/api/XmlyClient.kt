@@ -110,6 +110,42 @@ class XmlyClient(
     }
 
     /**
+     * Fetches Ximalaya's official recommended (and user-saved) intro/outro skip
+     * positions for an album via `mobile-settings/v1/skipsegment/get/{ts}`.
+     *
+     * Requires a main-app device cookie (falls back to an anonymous device cookie
+     * when signed out, since the endpoint returns HTTP 500 without `1&_device`).
+     */
+    fun skipSegment(albumId: String): AlbumSkipSegment? {
+        val id = xmlyIdentifier(albumId)
+        val cookie = mainAppCookie() ?: ANONYMOUS_MAIN_APP_COOKIE
+        val payload = http.get(
+            mobile,
+            "/mobile-settings/v1/skipsegment/get/${ServerClock.now()}",
+            query = mapOf("albumId" to id, "isShowRecommend" to "true"),
+            headers = mapOf(
+                "User-Agent" to MAIN_APP_UA,
+                "Cookie" to cookie,
+            ),
+        )
+        val data = payload.optJSONObject("data") ?: return null
+        val headMs = data.optInt("headSkip", 0).coerceAtLeast(0)
+        val tailMs = data.optInt("tailSkip", 0).coerceAtLeast(0)
+        val rec = data.optJSONObject("recommendSkip")
+        val hasRecommend = rec?.optBoolean("recommend", false) == true
+        val recHeadMs = rec?.optInt("recommendHeadSkip", 0)?.coerceAtLeast(0) ?: 0
+        val recTailMs = rec?.optInt("recommendHeadTail", 0)?.coerceAtLeast(0) ?: 0
+        return AlbumSkipSegment(
+            albumId = id,
+            headMs = headMs,
+            tailMs = tailMs,
+            recommendHeadMs = recHeadMs,
+            recommendTailMs = recTailMs,
+            hasRecommend = hasRecommend,
+        )
+    }
+
+    /**
      * Cookie shaped for the main-app user endpoints. The lite cookie is
      * answered with an empty 404 by the mobile-user routes.
      */
@@ -816,8 +852,31 @@ class XmlyClient(
         const val PARALLEL_PAGE_FETCH = 4
         const val WELFARE = "https://m.ximalaya.com"
         const val ANONYMOUS = "anonymous"
+        const val MAIN_APP_UA = "ting_v9.4.32_c5(CFNetwork, iOS)"
+        const val ANONYMOUS_MAIN_APP_COOKIE =
+            "1&_device=android&a1b2c3d4-e5f6-4789-abcd-ef0123456789&9.4.32; " +
+                "channel=and-d10; impl=com.ximalaya.ting.android; appid=1463"
         val QUALITIES = listOf("m4a_128", "m4a_64", "mp3_64", "mp3_32", "m4a_24")
     }
+}
+
+/** Official per-album intro/outro skip segment returned by Ximalaya (milliseconds). */
+data class AlbumSkipSegment(
+    val albumId: String,
+    val headMs: Int,
+    val tailMs: Int,
+    val recommendHeadMs: Int,
+    val recommendTailMs: Int,
+    val hasRecommend: Boolean,
+) {
+    val effectiveHeadMs: Int
+        get() = if (hasRecommend && recommendHeadMs > 0) recommendHeadMs else headMs
+
+    val effectiveTailMs: Int
+        get() = if (hasRecommend && recommendTailMs > 0) recommendTailMs else tailMs
+
+    val hasAnySkip: Boolean
+        get() = effectiveHeadMs > 0 || effectiveTailMs > 0
 }
 
 /** Converts the JSON tree into plain maps so the model layer stays JSON free. */

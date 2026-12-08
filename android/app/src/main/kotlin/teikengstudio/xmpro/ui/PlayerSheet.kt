@@ -816,6 +816,8 @@ fun PlayerSheet(
                 mode = state.skipTrimMode,
                 intro = state.introSkipSeconds,
                 outro = state.outroSkipSeconds,
+                recommendedIntro = state.recommendedIntroSeconds,
+                recommendedOutro = state.recommendedOutroSeconds,
                 onChange = { on, head, tail, next -> onSkipTrim(on, head, tail, next) },
             )
         }
@@ -1171,7 +1173,7 @@ fun QueueRow(track: Track, active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Head/tail trim editor: automatic silence skipping, or manual seconds. */
+/** Head/tail trim editor: official Ximalaya recommended skip positions or manual seconds. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun TrimSheet(
@@ -1179,9 +1181,14 @@ private fun TrimSheet(
     mode: String,
     intro: Int,
     outro: Int,
+    recommendedIntro: Int?,
+    recommendedOutro: Int?,
     onChange: (Boolean, Int, Int, String) -> Unit,
 ) {
     val smart = mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
+    val hasRecommended = recommendedIntro != null || recommendedOutro != null
+    val recHead = recommendedIntro ?: 0
+    val recTail = recommendedOutro ?: 0
     Column(Modifier.padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1197,7 +1204,7 @@ private fun TrimSheet(
         }
         Text(
             if (smart) {
-                "自动识别开头的空白与结尾的静音并跳过，无需设置。"
+                "优先按喜马拉雅官方推荐的片头片尾位置自动跳过。"
             } else {
                 "按固定秒数跳过每集开头与结尾，片尾到点后自动切下一集。"
             },
@@ -1214,7 +1221,7 @@ private fun TrimSheet(
                 .padding(3.dp),
         ) {
             listOf(
-                teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能",
+                teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能推荐",
                 teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL to "手动",
             ).forEach { (value, label) ->
                 val active = mode == value
@@ -1240,6 +1247,67 @@ private fun TrimSheet(
                         },
                     )
                 }
+            }
+        }
+        if (hasRecommended) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "已为你定位该专辑片头片尾",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "建议位置：片头 ${recHead}s · 片尾 ${recTail}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    if (!smart) {
+                        Surface(
+                            onClick = { onChange(true, recHead, recTail, mode) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Text(
+                                "定位到建议位置",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (smart) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp),
+            ) {
+                Text(
+                    "当前专辑暂无官方推荐位置，可切换为「手动」自定义秒数。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
         }
         if (!smart) {
