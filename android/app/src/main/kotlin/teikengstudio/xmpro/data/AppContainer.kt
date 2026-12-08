@@ -33,6 +33,9 @@ class AppContainer(context: Context) {
 
     private val http = XmlyHttp()
 
+    /** Evicts stale HTTP sockets (e.g. after network switch or returning from background). */
+    fun resetConnections() = http.resetConnections()
+
     /** Account-bound client, or the anonymous client when [identity] is null. */
     fun client(identity: String?): XmlyClient =
         if (identity == null) {

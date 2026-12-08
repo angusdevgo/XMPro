@@ -103,6 +103,7 @@ class XmlyExperience(private val client: XmlyClient) {
             "GET",
             XmlyHttp.SEARCH_ORIGIN,
             "/revision/category/allCategoryInfo",
+            account = false,
         )
         val rawGroups = rows(payload.opt("data"))
         val groups = mutableListOf<HomeCategoryGroup>()
@@ -163,6 +164,7 @@ class XmlyExperience(private val client: XmlyClient) {
             XmlyHttp.SEARCH_ORIGIN,
             "/revision/category/v2/albums",
             query = query,
+            account = false,
         )
         val data = payload.optJSONObject("data") ?: throw invalid
         val total = integer(data.opt("total")) ?: 0

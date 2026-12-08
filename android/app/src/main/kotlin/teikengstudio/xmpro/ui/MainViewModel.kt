@@ -400,10 +400,11 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private var novelSeq = 0L
 
     fun loadHome() {
-        _state.update { it.copy(homeLoading = it.channels.isEmpty(), homeError = null) }
+        _state.update { it.copy(homeLoading = true, homeError = null) }
         viewModelScope.launch {
             try {
                 val experience = withContext(Dispatchers.IO) {
+                    container.resetConnections()
                     XmlyExperience(container.client(container.activeAccount))
                 }
                 val channels = withContext(Dispatchers.IO) { experience.channels() }
@@ -760,13 +761,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         novelLoadingMore = false,
                     )
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (seq != novelSeq) return@launch
                 _state.update {
                     it.copy(
                         novelLoading = false,
                         novelLoadingMore = false,
                         novelHasMore = if (append) false else it.novelHasMore,
+                        homeError = if (!append) describe(error) else it.homeError,
                     )
                 }
             }
@@ -818,13 +820,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         categoryLoadingMore = false,
                     )
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (seq != categorySeq) return@launch
                 _state.update {
                     it.copy(
                         categoryLoading = false,
                         categoryLoadingMore = false,
                         categoryHasMore = if (append) false else it.categoryHasMore,
+                        homeError = if (!append) describe(error) else it.homeError,
                     )
                 }
             }
@@ -1584,6 +1587,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     /** Reloads the cloud history after the app returns to the foreground. */
     fun onAppForegrounded() {
+        viewModelScope.launch(Dispatchers.IO) { container.resetConnections() }
         refreshHistory()
         autoCheckUpdateSoon()
     }
