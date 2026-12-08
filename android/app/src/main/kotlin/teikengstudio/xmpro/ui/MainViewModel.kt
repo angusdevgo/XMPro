@@ -333,6 +333,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private val _position = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _position.asStateFlow()
 
+    private val danmakuCache = LinkedHashMap<String, List<teikengstudio.xmpro.model.Comment>>()
+    private var danmakuJob: Job? = null
+
     init {
         // Hand the stored preset to the service before anything plays.
         EffectBus.publish(
@@ -1490,9 +1493,6 @@ class MainViewModel(private val context: Context, private val container: AppCont
             _state.update { it.copy(isPlaying = false) }
         }
     }
-
-    private val danmakuCache = LinkedHashMap<String, List<teikengstudio.xmpro.model.Comment>>()
-    private var danmakuJob: Job? = null
 
     fun setDanmakuEnabled(enabled: Boolean) {
         container.setDanmakuEnabled(enabled)
