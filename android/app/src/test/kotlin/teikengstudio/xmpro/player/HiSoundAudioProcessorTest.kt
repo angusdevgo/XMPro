@@ -82,4 +82,19 @@ class HiSoundAudioProcessorTest {
         val out = dsp.processSamplesForTest(quietIn)
         assertTrue(rms(out, skipFrames = 4096) > rms(quietIn, skipFrames = 4096) * 1.5, "Expected Loudness to boost quiet signal")
     }
+
+    @Test
+    fun `every official preset runs cleanly on stereo and mono without silence or crash`() {
+        val stereo = stereoSine(440.0, amplitude = 0.25, frames = 2048)
+        val mono = ShortArray(2048) { i -> stereo[i * 2] }
+        for (preset in EffectPreset.entries) {
+            if (preset == EffectPreset.Off) continue
+            val dsp = HiSoundAudioProcessor()
+            dsp.updateState(EffectState(preset, 70))
+            val outStereo = dsp.processSamplesForTest(stereo, channels = 2)
+            assertTrue(rms(outStereo, skipFrames = 256) > 0.02, "Stereo output too quiet for ${preset.id}")
+            val outMono = dsp.processSamplesForTest(mono, channels = 1)
+            assertTrue(outMono.any { it != 0.toShort() }, "Mono output silent for ${preset.id}")
+        }
+    }
 }

@@ -283,6 +283,7 @@ fun SettingsScreen(
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var showCookie by remember { mutableStateOf(false) }
     var showSms by remember { mutableStateOf(false) }
+    var showEffectSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<String?>(null) }
     val current = state.accounts.firstOrNull { it.active }
         ?: state.accounts.firstOrNull { it.primary }
@@ -448,44 +449,48 @@ fun SettingsScreen(
                                 )
                             }
                             SettingsGroup {
+                                val activeEffect = teikengstudio.xmpro.player.EffectPreset.of(state.effectPreset)
                                 GroupTitle("音效")
-                                androidx.compose.foundation.layout.FlowRow(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        .clickable { showEffectSheet = true }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    for (option in teikengstudio.xmpro.player.EffectPreset.entries) {
-                                        val active = state.effectPreset == option.id
-                                        Surface(
-                                            onClick = { onEffect(option.id) },
-                                            shape = RoundedCornerShape(50),
-                                            color = if (active) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                        ) {
-                                            Text(
-                                                option.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (active) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            )
-                                        }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            activeEffect.label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            activeEffect.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
                                     }
+                                    Text(
+                                        "选择全部 ${teikengstudio.xmpro.player.EffectPreset.entries.size - 1} 档",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    )
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                if (state.effectPreset != teikengstudio.xmpro.player.EffectPreset.Off.id) {
+                                if (activeEffect != teikengstudio.xmpro.player.EffectPreset.Off) {
+                                    GroupDivider()
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text("强度", style = MaterialTheme.typography.bodyMedium)
@@ -505,12 +510,6 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                Text(
-                                    "内置软件 DSP 实时音效引擎，切换预设与调节强度即时生效。",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                )
                             }
                             SettingsGroup {
                                 SettingSwitchRow(
@@ -682,6 +681,16 @@ fun SettingsScreen(
             },
         )
     }
+    if (showEffectSheet) {
+        EffectSheet(
+            preset = state.effectPreset,
+            strength = state.effectStrength,
+            onPreset = onEffect,
+            onStrength = onEffectStrength,
+            onDismiss = { showEffectSheet = false },
+        )
+    }
+
     if (showCookie) {
         CookieDialog(
             onDismiss = { showCookie = false },
