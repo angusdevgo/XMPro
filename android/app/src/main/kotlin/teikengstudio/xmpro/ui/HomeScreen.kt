@@ -97,6 +97,10 @@ fun HomeScreen(
     onSelectSubcategory: (String?) -> Unit = {},
     onSelectCategorySort: (Int) -> Unit = {},
     onLoadMoreCategory: () -> Unit = {},
+    onMoveCategory: (Int, Int) -> Unit = { _, _ -> },
+    onHideCategory: (Int) -> Unit = {},
+    onShowCategory: (Int) -> Unit = {},
+    onResetCategories: () -> Unit = {},
     onSelectNovelSubcategory: (String?) -> Unit = {},
     onSelectNovelSort: (Int) -> Unit = {},
     onLoadMoreNovel: () -> Unit = {},
@@ -118,8 +122,13 @@ fun HomeScreen(
     val allCategories = remember(state.categoryGroups) {
         state.categoryGroups.flatMap { it.categories }
     }
-    val selectedCategory = remember(allCategories, state.selectedCategoryId) {
-        allCategories.firstOrNull { it.id == state.selectedCategoryId } ?: allCategories.firstOrNull()
+    val visibleCategories = remember(state.visibleCategories, allCategories) {
+        state.visibleCategories.ifEmpty { allCategories }
+    }
+    val selectedCategory = remember(visibleCategories, allCategories, state.selectedCategoryId) {
+        visibleCategories.firstOrNull { it.id == state.selectedCategoryId }
+            ?: allCategories.firstOrNull { it.id == state.selectedCategoryId }
+            ?: visibleCategories.firstOrNull()
     }
     val novelSubcategories = remember(allCategories) {
         val raw = allCategories.firstOrNull { it.id == 3 }?.subcategories.orEmpty()
@@ -180,16 +189,16 @@ fun HomeScreen(
                     }
                 }
                 if (!showingSearch && state.channels.isNotEmpty()) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         LazyRow(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 44.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             items(state.channels, key = { it.pageId }) { channel ->
@@ -202,7 +211,9 @@ fun HomeScreen(
                         }
                         IconButton(
                             onClick = { editingChannels = true },
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(36.dp),
                         ) {
                             Icon(
                                 Icons.Filled.Tune,
@@ -342,10 +353,10 @@ fun HomeScreen(
                     }
                 }
             } else {
-                if (isRecommend && allCategories.isNotEmpty()) {
+                if (isRecommend && visibleCategories.isNotEmpty()) {
                     item(key = "category-header") {
                         CategoryDiscoveryHeader(
-                            categories = allCategories,
+                            categories = visibleCategories,
                             selectedCategory = selectedCategory,
                             selectedSubcategory = state.selectedSubcategory,
                             sort = state.categorySort,
@@ -499,11 +510,17 @@ fun HomeScreen(
     if (pickingCategory && state.categoryGroups.isNotEmpty()) {
         CategoryPickerSheet(
             groups = state.categoryGroups,
+            visible = visibleCategories,
+            hidden = state.hiddenCategories,
             selectedId = selectedCategory?.id ?: 0,
             onSelect = { id ->
                 pickingCategory = false
                 onSelectCategory(id)
             },
+            onMove = onMoveCategory,
+            onHide = onHideCategory,
+            onShow = onShowCategory,
+            onReset = onResetCategories,
             onDismiss = { pickingCategory = false },
         )
     }
@@ -1432,52 +1449,161 @@ private fun AlbumGridCard(
 @Composable
 private fun CategoryPickerSheet(
     groups: List<HomeCategoryGroup>,
+    visible: List<HomeCategory>,
+    hidden: List<HomeCategory>,
     selectedId: Int,
     onSelect: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onHide: (Int) -> Unit,
+    onShow: (Int) -> Unit,
+    onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var managing by remember { mutableStateOf(false) }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "全部分类",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "共 ${groups.sumOf { it.categories.size }} 个",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (managing) "管理分类" else "全部分类",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (managing) "箭头调整顺序，叉号隐藏，下方点选重新添加"
+                    else "已显示 ${visible.size} 个 · 隐藏 ${hidden.size} 个",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (managing) {
+                TextButton(onClick = onReset) { Text("恢复默认") }
+            }
+            TextButton(onClick = { managing = !managing }) {
+                Text(if (managing) "完成" else "管理")
+            }
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(groups, key = { it.id }) { group ->
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        group.name,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+        if (managing) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+            ) {
+                itemsIndexed(visible, key = { _, cat -> "vis-${cat.id}" }) { index, category ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        for (cat in group.categories) {
-                            PillChip(
-                                selected = cat.id == selectedId,
-                                label = cat.name,
-                                onClick = { onSelect(cat.id) },
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                (index + 1).toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
+                        }
+                        Text(
+                            category.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                        )
+                        IconButton(
+                            onClick = { onMove(category.id, -1) },
+                            enabled = index > 0,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "前移",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMove(category.id, 1) },
+                            enabled = index < visible.lastIndex,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "后移",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onHide(category.id) },
+                            enabled = visible.size > 1,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "隐藏",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                if (hidden.isNotEmpty()) {
+                    item(key = "hidden-header") {
+                        Text(
+                            "已隐藏分类（点选重新添加）",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+                        )
+                    }
+                    item(key = "hidden-chips") {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (cat in hidden) {
+                                PillChip(
+                                    selected = false,
+                                    label = "+ ${cat.name}",
+                                    onClick = { onShow(cat.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(groups, key = { it.id }) { group ->
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            group.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (cat in group.categories) {
+                                PillChip(
+                                    selected = cat.id == selectedId,
+                                    label = cat.name,
+                                    onClick = { onSelect(cat.id) },
+                                )
+                            }
                         }
                     }
                 }

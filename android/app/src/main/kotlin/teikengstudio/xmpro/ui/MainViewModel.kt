@@ -94,6 +94,8 @@ data class UiState(
     val homeLoading: Boolean = false,
     val homeError: String? = null,
     val categoryGroups: List<HomeCategoryGroup> = emptyList(),
+    val visibleCategories: List<teikengstudio.xmpro.model.HomeCategory> = emptyList(),
+    val hiddenCategories: List<teikengstudio.xmpro.model.HomeCategory> = emptyList(),
     val selectedCategoryId: Int = 3,
     val selectedSubcategory: String? = null,
     val categorySort: Int = 1,
@@ -575,12 +577,15 @@ class MainViewModel(private val context: Context, private val container: AppCont
             }
             if (groups.isEmpty()) return@launch
             val allCats = groups.flatMap { it.categories }
-            val activeId = _state.value.selectedCategoryId.takeIf { id -> allCats.any { it.id == id } }
-                ?: allCats.firstOrNull { it.id == 3 }?.id
-                ?: allCats.first().id
+            val (visibleCats, hiddenCats) = applyCategoryPreferences(allCats)
+            val activeId = _state.value.selectedCategoryId.takeIf { id -> visibleCats.any { it.id == id } }
+                ?: visibleCats.firstOrNull { it.id == 3 }?.id
+                ?: visibleCats.first().id
             _state.update {
                 it.copy(
                     categoryGroups = groups,
+                    visibleCategories = visibleCats,
+                    hiddenCategories = hiddenCats,
                     selectedCategoryId = activeId,
                 )
             }
@@ -596,6 +601,11 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun selectCategory(categoryId: Int) {
         if (categoryId <= 0) return
+        val current = _state.value
+        // If user picks a currently hidden category from the all-categories sheet, restore it automatically.
+        if (current.hiddenCategories.any { it.id == categoryId }) {
+            showCategory(categoryId)
+        }
         if (_state.value.selectedCategoryId == categoryId && _state.value.selectedSubcategory == null && _state.value.categoryAlbums.isNotEmpty()) {
             return
         }
@@ -618,6 +628,86 @@ class MainViewModel(private val context: Context, private val container: AppCont
             page = 1,
             append = false,
         )
+    }
+
+    private fun applyCategoryPreferences(
+        all: List<teikengstudio.xmpro.model.HomeCategory>,
+    ): Pair<List<teikengstudio.xmpro.model.HomeCategory>, List<teikengstudio.xmpro.model.HomeCategory>> {
+        if (all.isEmpty()) return emptyList<teikengstudio.xmpro.model.HomeCategory>() to emptyList()
+        val (savedOrder, savedHidden) = runCatching { container.categoryPreferences() }
+            .getOrDefault(emptyList<Int>() to emptySet())
+        val byId = all.associateBy { it.id }
+        val hidden = all.filter { it.id in savedHidden }
+        val hiddenIds = hidden.mapTo(mutableSetOf()) { it.id }
+        val orderedVisible = buildList {
+            for (id in savedOrder) {
+                val item = byId[id]
+                if (item != null && id !in hiddenIds) add(item)
+            }
+            val added = mapTo(mutableSetOf()) { it.id }
+            for (item in all) {
+                if (item.id !in hiddenIds && item.id !in added) add(item)
+            }
+        }
+        return if (orderedVisible.isNotEmpty()) {
+            orderedVisible to hidden
+        } else {
+            all to emptyList()
+        }
+    }
+
+    private fun persistCategoryLayout(
+        visible: List<teikengstudio.xmpro.model.HomeCategory>,
+        hidden: List<teikengstudio.xmpro.model.HomeCategory>,
+    ) {
+        runCatching {
+            container.setCategoryPreferences(
+                visible.map { it.id },
+                hidden.mapTo(mutableSetOf()) { it.id },
+            )
+        }
+    }
+
+    fun moveCategory(categoryId: Int, delta: Int) {
+        val current = _state.value
+        val list = current.visibleCategories.toMutableList()
+        val index = list.indexOfFirst { it.id == categoryId }
+        val target = index + delta
+        if (index < 0 || target !in list.indices) return
+        list.add(target, list.removeAt(index))
+        persistCategoryLayout(list, current.hiddenCategories)
+        _state.update { it.copy(visibleCategories = list) }
+    }
+
+    fun hideCategory(categoryId: Int) {
+        val current = _state.value
+        if (current.visibleCategories.size <= 1) {
+            _state.update { it.copy(message = "至少保留一个分类") }
+            return
+        }
+        val item = current.visibleCategories.firstOrNull { it.id == categoryId } ?: return
+        val visible = current.visibleCategories - item
+        val hidden = current.hiddenCategories + item
+        persistCategoryLayout(visible, hidden)
+        _state.update { it.copy(visibleCategories = visible, hiddenCategories = hidden) }
+        if (current.selectedCategoryId == categoryId) {
+            selectCategory(visible.first().id)
+        }
+    }
+
+    fun showCategory(categoryId: Int) {
+        val current = _state.value
+        val item = current.hiddenCategories.firstOrNull { it.id == categoryId } ?: return
+        val hidden = current.hiddenCategories - item
+        val visible = current.visibleCategories + item
+        persistCategoryLayout(visible, hidden)
+        _state.update { it.copy(visibleCategories = visible, hiddenCategories = hidden) }
+    }
+
+    fun resetCategories() {
+        runCatching { container.setCategoryPreferences(emptyList(), emptySet()) }
+        val all = _state.value.categoryGroups.flatMap { it.categories }
+        _state.update { it.copy(visibleCategories = all, hiddenCategories = emptyList()) }
     }
 
     fun selectSubcategory(subcategory: String?) {

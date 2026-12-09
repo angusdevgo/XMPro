@@ -717,6 +717,37 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Home category order and hidden category ids, as stored. */
+    fun categoryPreferences(): Pair<List<Int>, Set<Int>> {
+        val node = store.state().optJSONObject("settings")?.optJSONObject("homeCategories")
+        val order = buildList {
+            val array = node?.optJSONArray("order") ?: return@buildList
+            for (index in 0 until array.length()) {
+                val id = array.optInt(index, 0)
+                if (id != 0) add(id)
+            }
+        }
+        val hidden = buildSet {
+            val array = node?.optJSONArray("hidden") ?: return@buildSet
+            for (index in 0 until array.length()) {
+                val id = array.optInt(index, 0)
+                if (id != 0) add(id)
+            }
+        }
+        return order to hidden
+    }
+
+    fun setCategoryPreferences(order: List<Int>, hidden: Set<Int>) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings")
+                ?: org.json.JSONObject().also { state.put("settings", it) }
+            val node = org.json.JSONObject()
+            node.put("order", org.json.JSONArray(order))
+            node.put("hidden", org.json.JSONArray(hidden.toList()))
+            settings.put("homeCategories", node)
+        }
+    }
+
     fun close() {
         store.close()
     }
