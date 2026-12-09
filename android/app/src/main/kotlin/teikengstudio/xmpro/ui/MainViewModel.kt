@@ -1799,6 +1799,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun removeDownload(id: String) = container.downloads.remove(id)
 
+    fun pauseDownloads(ids: List<String>) = container.downloads.pause(ids)
+
+    fun resumeDownloads(ids: List<String>) = container.downloads.resume(ids)
+
+    fun removeDownloads(ids: List<String>) = container.downloads.remove(ids)
+
     fun clearFinishedDownloads() {
         container.downloads.clearFinished()
         _state.update { it.copy(message = "已清理完成的下载") }
