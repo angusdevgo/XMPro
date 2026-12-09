@@ -36,12 +36,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -52,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,9 +61,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +85,7 @@ import teikengstudio.xmpro.model.HomeSection
 import teikengstudio.xmpro.model.HomeSubcategory
 import teikengstudio.xmpro.model.Track
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: UiState,
@@ -158,9 +163,8 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     CapsuleSearchField(
                         value = query,
@@ -174,19 +178,8 @@ fun HomeScreen(
                             keyboard?.hide()
                             onSearch(query, state.searchKind)
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    IconButton(
-                        onClick = onRefreshHome,
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = "刷新首页",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
                 if (!showingSearch && state.channels.isNotEmpty()) {
                     Box(
@@ -218,8 +211,8 @@ fun HomeScreen(
                             Icon(
                                 Icons.Filled.Tune,
                                 contentDescription = "编辑频道",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
@@ -227,7 +220,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(0.5.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     )
                 }
                 if (!showingSearch && state.tabs.isNotEmpty()) {
@@ -290,11 +283,16 @@ fun HomeScreen(
                 )
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = listState,
-            contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
+        PullToRefreshBox(
+            isRefreshing = state.homeLoading && !showingSearch,
+            onRefresh = { if (!showingSearch) onRefreshHome() },
+            modifier = Modifier.fillMaxSize(),
         ) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(top = 2.dp, bottom = bottomInset),
+            ) {
             if (showingSearch) {
                 if (state.searchKind == "album") {
                     items(state.albums, key = { "album-${it.id}" }) { album ->
@@ -367,15 +365,15 @@ fun HomeScreen(
                             onOpenAll = { pickingCategory = true },
                         )
                     }
-                    val categoryRows = state.categoryAlbums.chunked(2)
                     itemsIndexed(
-                        categoryRows,
-                        key = { index, pair -> "cat-row-$index-${pair.first().id}" },
-                    ) { _, pair ->
-                        AlbumGridRow(
-                            pair = pair,
-                            statsMap = state.categoryAlbumStats,
-                            onOpenAlbum = onOpenAlbum,
+                        state.categoryAlbums,
+                        key = { _, album -> "cat-${album.id}" },
+                    ) { index, album ->
+                        CompactAlbumRow(
+                            album = album,
+                            stats = state.categoryAlbumStats[album.id],
+                            showDivider = index < state.categoryAlbums.lastIndex,
+                            onClick = { onOpenAlbum(album.id) },
                         )
                     }
                     if (state.categoryHasMore) {
@@ -431,15 +429,15 @@ fun HomeScreen(
                         )
                     }
                     if (state.novelSubcategory != null) {
-                        val novelRows = state.novelAlbums.chunked(2)
                         itemsIndexed(
-                            novelRows,
-                            key = { index, pair -> "novel-row-$index-${pair.first().id}" },
-                        ) { _, pair ->
-                            AlbumGridRow(
-                                pair = pair,
-                                statsMap = state.novelAlbumStats,
-                                onOpenAlbum = onOpenAlbum,
+                            state.novelAlbums,
+                            key = { _, album -> "novel-${album.id}" },
+                        ) { index, album ->
+                            CompactAlbumRow(
+                                album = album,
+                                stats = state.novelAlbumStats[album.id],
+                                showDivider = index < state.novelAlbums.lastIndex,
+                                onClick = { onOpenAlbum(album.id) },
                             )
                         }
                         if (state.novelHasMore) {
@@ -492,6 +490,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1120,97 +1119,99 @@ private fun CategoryDiscoveryHeader(
     onSelectSort: (Int) -> Unit,
     onOpenAll: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
-        // Row 1: Lightweight category strip + compact all-categories icon on the right.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(categories, key = { it.id }) { category ->
-                    val selected = category.id == selectedCategory?.id
-                    Surface(
-                        onClick = { onSelectCategory(category.id) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            Color.Transparent
-                        },
-                    ) {
-                        Text(
-                            text = category.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-            IconButton(
-                onClick = onOpenAll,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    Icons.Filled.GridView,
-                    contentDescription = "全部分类",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        // Row 2: Text-only subcategory strip + compact 热门/最新 toggle on the right.
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)) {
         val subcategories = selectedCategory?.subcategories.orEmpty()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 2.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (subcategories.isNotEmpty()) {
+            // Left: single compact category picker pill (opens all categories & manager).
+            Surface(
+                onClick = onOpenAll,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = selectedCategory?.name ?: "分类",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "切换或管理分类",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            // Middle: smooth right-faded strip (subcategories, or visible categories if none).
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black,
+                                0.86f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
                 LazyRow(
-                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(end = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    item(key = "sub-all") {
-                        InlineFilterTab(
-                            selected = selectedSubcategory == null,
-                            label = "全部",
-                            onClick = { onSelectSubcategory(null) },
-                        )
-                    }
-                    items(subcategories, key = { it.id }) { sub ->
-                        InlineFilterTab(
-                            selected = selectedSubcategory == sub.name,
-                            label = sub.name,
-                            onClick = { onSelectSubcategory(sub.name) },
-                        )
+                    if (subcategories.isNotEmpty()) {
+                        item(key = "sub-all") {
+                            InlineFilterTab(
+                                selected = selectedSubcategory == null,
+                                label = "全部",
+                                onClick = { onSelectSubcategory(null) },
+                            )
+                        }
+                        items(subcategories, key = { it.id }) { sub ->
+                            InlineFilterTab(
+                                selected = selectedSubcategory == sub.name,
+                                label = sub.name,
+                                onClick = { onSelectSubcategory(sub.name) },
+                            )
+                        }
+                    } else {
+                        items(categories, key = { it.id }) { category ->
+                            InlineFilterTab(
+                                selected = category.id == selectedCategory?.id,
+                                label = category.name,
+                                onClick = { onSelectCategory(category.id) },
+                            )
+                        }
                     }
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
             }
-            SortSwitchText(sort = sort, onSelectSort = onSelectSort)
+
+            // Right: neutral single-tap sort toggle (never competes with accent color).
+            SortToggleChip(sort = sort, onSelectSort = onSelectSort)
         }
         if (loading) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
                     .height(2.dp)
                     .clip(CircleShape),
             )
@@ -1257,7 +1258,7 @@ private fun InlineFilterTab(
 ) {
     Text(
         text = label,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -1269,89 +1270,59 @@ private fun InlineFilterTab(
 }
 
 @Composable
-private fun SortSwitchText(
+private fun SortToggleChip(
     sort: Int,
     onSelectSort: (Int) -> Unit,
 ) {
     Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = "热门",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (sort == 1) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (sort == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onSelectSort(1) }
-                .padding(horizontal = 2.dp, vertical = 4.dp),
-        )
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(10.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        )
-        Text(
-            text = "最新",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (sort == 2) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (sort == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onSelectSort(2) }
-                .padding(horizontal = 2.dp, vertical = 4.dp),
-        )
-    }
-}
-
-@Composable
-private fun AlbumGridRow(
-    pair: List<Album>,
-    statsMap: Map<String, HomeAlbumStats>,
-    onOpenAlbum: (String) -> Unit,
-) {
-    Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onSelectSort(if (sort == 1) 2 else 1) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        for (album in pair) {
-            AlbumGridCard(
-                album = album,
-                stats = statsMap[album.id],
-                onClick = { onOpenAlbum(album.id) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (pair.size == 1) {
-            Spacer(Modifier.weight(1f))
-        }
+        Text(
+            text = if (sort == 1) "热门" else "最新",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Icon(
+            Icons.Filled.SwapVert,
+            contentDescription = "切换排序",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(15.dp),
+        )
     }
 }
 
 @Composable
-private fun AlbumGridCard(
+private fun CompactAlbumRow(
     album: Album,
     stats: HomeAlbumStats?,
+    showDivider: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                    .size(74.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
             ) {
                 if (album.coverUrl != null) {
                     AsyncImage(
@@ -1360,87 +1331,80 @@ private fun AlbumGridCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
-                val hasPlays = stats?.playCount != null && stats.playCount > 0
-                val finished = stats?.finished == true
-                if (hasPlays || finished) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(38.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.62f),
-                                ),
-                            ),
+                } else {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(26.dp),
                     )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (hasPlays) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.92f),
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = count(stats!!.playCount!!),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.94f),
-                                maxLines = 1,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (finished) {
-                            Text(
-                                text = "完结",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.Black.copy(alpha = 0.45f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
                 }
             }
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
             ) {
                 Text(
                     text = album.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = listOfNotNull(
-                    album.artist.takeIf { it.isNotEmpty() },
-                    album.total.takeIf { it > 0 }?.let { "${it}集" },
-                ).joinToString(" · ")
-                if (meta.isNotEmpty()) {
+                val desc = album.intro.trim()
+                if (desc.isNotEmpty()) {
                     Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 3.dp),
                     )
                 }
+                Row(
+                    modifier = Modifier.padding(top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val meta = buildList {
+                        album.artist.takeIf { it.isNotEmpty() }?.let { add(it) }
+                        stats?.playCount?.takeIf { it > 0 }?.let { add("${count(it)}播放") }
+                        album.total.takeIf { it > 0 }?.let { add("${it}集") }
+                    }.joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (stats?.finished == true) {
+                        Text(
+                            text = "完结",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
             }
+        }
+        if (showDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 102.dp, end = 16.dp)
+                    .height(0.5.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            )
         }
     }
 }
@@ -1625,90 +1589,85 @@ private fun NovelCategoryHeader(
     onSelectSort: (Int) -> Unit,
     onOpenAll: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                onClick = onOpenAll,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
             ) {
-                item(key = "novel-featured") {
-                    val selected = selectedSubcategory == null
-                    Surface(
-                        onClick = { onSelectSubcategory(null) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            Color.Transparent
-                        },
-                    ) {
-                        Text(
-                            text = "精选",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                Row(
+                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = selectedSubcategory ?: "全部题材",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "全部题材",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black,
+                                0.86f to Color.Black,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(end = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item(key = "novel-featured") {
+                        InlineFilterTab(
+                            selected = selectedSubcategory == null,
+                            label = "精选",
+                            onClick = { onSelectSubcategory(null) },
                         )
                     }
-                }
-                items(subcategories, key = { it.id }) { sub ->
-                    val selected = selectedSubcategory == sub.name
-                    Surface(
-                        onClick = { onSelectSubcategory(sub.name) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                        } else {
-                            Color.Transparent
-                        },
-                    ) {
-                        Text(
-                            text = sub.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    items(subcategories, key = { it.id }) { sub ->
+                        InlineFilterTab(
+                            selected = selectedSubcategory == sub.name,
+                            label = sub.name,
+                            onClick = { onSelectSubcategory(sub.name) },
                         )
                     }
                 }
             }
             if (selectedSubcategory != null) {
-                SortSwitchText(sort = sort, onSelectSort = onSelectSort)
-                Spacer(Modifier.width(4.dp))
-            }
-            IconButton(
-                onClick = onOpenAll,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    Icons.Filled.GridView,
-                    contentDescription = "全部题材",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+                SortToggleChip(sort = sort, onSelectSort = onSelectSort)
             }
         }
         if (loading) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
                     .height(2.dp)
                     .clip(CircleShape),
             )
