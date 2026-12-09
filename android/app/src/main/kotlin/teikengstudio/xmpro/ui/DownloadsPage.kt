@@ -34,8 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -129,8 +127,10 @@ fun DownloadsPage(
     val unfinished = remember(books) { books.filter { it.pending.isNotEmpty() } }
 
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val openBook = openKey?.let { key -> finished.firstOrNull { it.key == key } }
-    // Deleting a book's last episode leaves nothing to show; go back to the shelf.
+    // A book can sit in both tabs; remember which one it was opened from.
+    var openQueued by rememberSaveable { mutableStateOf(false) }
+    val openBook = openKey?.let { key -> (if (openQueued) unfinished else finished).firstOrNull { it.key == key } }
+    // A book page left with no episodes has nothing to show; go back to the list.
     val vanished = openKey != null && openBook == null
     LaunchedEffect(vanished) { if (vanished) openKey = null }
     BackHandler(enabled = openKey != null) { openKey = null }
@@ -143,10 +143,17 @@ fun DownloadsPage(
     val queueState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<Confirm?>(null) }
-    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    val confirmCancel: (List<DownloadTask>, String) -> Unit = { list, label ->
+        confirm = Confirm(
+            title = "取消下载",
+            text = "将取消$label${list.size} 集未完成的下载，已下载完成的集不受影响。",
+            action = "取消下载",
+            onConfirm = { onRemoveMany(list.map { it.id }) },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
-        header(openBook?.title ?: "下载") { if (openKey != null) openKey = null else onExit() }
+        header("下载") { if (openKey != null) openKey = null else onExit() }
 
         AnimatedContent(
             targetState = openKey,
@@ -192,7 +199,10 @@ fun DownloadsPage(
                                 books = finished,
                                 state = shelfState,
                                 bottomInset = bottomInset,
-                                onOpen = { openKey = it.key },
+                                onOpen = {
+                                    openQueued = false
+                                    openKey = it.key
+                                },
                                 onClear = {
                                     val count = finished.sumOf { it.done.size }
                                     confirm = Confirm(
@@ -208,26 +218,30 @@ fun DownloadsPage(
                                 books = unfinished,
                                 state = queueState,
                                 bottomInset = bottomInset,
-                                collapsed = collapsed,
-                                onToggle = { book ->
-                                    collapsed = if (book.key in collapsed) collapsed - book.key else collapsed + book.key
+                                onOpen = {
+                                    openQueued = true
+                                    openKey = it.key
                                 },
-                                onPause = onPause,
-                                onResume = onResume,
-                                onRemove = onRemove,
                                 onPauseMany = onPauseMany,
                                 onResumeMany = onResumeMany,
-                                onCancel = { list, label ->
-                                    confirm = Confirm(
-                                        title = "取消下载",
-                                        text = "将取消$label${list.size} 集未完成的下载，已下载完成的集不受影响。",
-                                        action = "取消下载",
-                                        onConfirm = { onRemoveMany(list.map { it.id }) },
-                                    )
-                                },
+                                onCancel = confirmCancel,
                             )
                         }
                     }
+                }
+            } else if (openQueued) {
+                val book = unfinished.firstOrNull { it.key == key }
+                if (book != null) {
+                    QueueDetail(
+                        book = book,
+                        bottomInset = bottomInset,
+                        onPause = onPause,
+                        onResume = onResume,
+                        onRemove = onRemove,
+                        onPauseAll = { onPauseMany(book.pending.map { it.id }) },
+                        onResumeAll = { onResumeMany(book.pending.map { it.id }) },
+                        onCancel = { confirmCancel(book.pending, "《${book.title}》") },
+                    )
                 }
             } else {
                 val book = finished.firstOrNull { it.key == key }
@@ -346,11 +360,7 @@ private fun QueueTab(
     books: List<DownloadBook>,
     state: LazyListState,
     bottomInset: Dp,
-    collapsed: Set<String>,
-    onToggle: (DownloadBook) -> Unit,
-    onPause: (String) -> Unit,
-    onResume: (String) -> Unit,
-    onRemove: (String) -> Unit,
+    onOpen: (DownloadBook) -> Unit,
     onPauseMany: (List<String>) -> Unit,
     onResumeMany: (List<String>) -> Unit,
     onCancel: (List<DownloadTask>, String) -> Unit,
@@ -385,48 +395,31 @@ private fun QueueTab(
                 TextButton(onClick = { onCancel(pending, "全部 ") }) { Text("清空") }
             }
         }
-        books.forEach { book ->
-            val folded = book.key in collapsed
-            item(key = "book:${book.key}") {
-                QueueHeader(
-                    book = book,
-                    folded = folded,
-                    onToggle = { onToggle(book) },
-                    onPauseAll = { onPauseMany(book.pending.map { it.id }) },
-                    onResumeAll = { onResumeMany(book.pending.map { it.id }) },
-                    onCancel = { onCancel(book.pending, "《${book.title}》") },
-                )
-            }
-            if (!folded) {
-                items(book.pending, key = { it.id }) { task ->
-                    DownloadRow(
-                        task = task,
-                        showAlbum = false,
-                        onPlay = {},
-                        onPause = { onPause(task.id) },
-                        onResume = { onResume(task.id) },
-                        onRemove = { onRemove(task.id) },
-                    )
-                }
-            }
+        items(books, key = { it.key }) { book ->
+            QueueBook(
+                book = book,
+                onOpen = { onOpen(book) },
+                onPauseAll = { onPauseMany(book.pending.map { it.id }) },
+                onResumeAll = { onResumeMany(book.pending.map { it.id }) },
+                onCancel = { onCancel(book.pending, "《${book.title}》") },
+            )
         }
     }
 }
 
 @Composable
-private fun QueueHeader(
+private fun QueueBook(
     book: DownloadBook,
-    folded: Boolean,
-    onToggle: () -> Unit,
+    onOpen: () -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onCancel: () -> Unit,
 ) {
     Surface(
-        onClick = onToggle,
+        onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Row(
             Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
@@ -474,10 +467,52 @@ private fun QueueHeader(
                 )
             }
             Icon(
-                if (folded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                contentDescription = if (folded) "展开" else "收起",
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp).size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueDetail(
+    book: DownloadBook,
+    bottomInset: Dp,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val failed = book.pending.count { it.state == DownloadState.FAILED }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomInset),
+    ) {
+        item(key = "summary") {
+            SummaryRow(
+                text = buildString {
+                    append("已下载 ${book.done.size}/${book.tasks.size} 集")
+                    if (failed > 0) append(" · $failed 集失败")
+                },
+            ) {
+                TextButton(onClick = if (book.working) onPauseAll else onResumeAll) {
+                    Text(if (book.working) "全部暂停" else "全部开始")
+                }
+                TextButton(onClick = onCancel) { Text("全部取消") }
+            }
+        }
+        items(book.pending, key = { it.id }) { task ->
+            DownloadRow(
+                task = task,
+                showAlbum = false,
+                onPlay = {},
+                onPause = { onPause(task.id) },
+                onResume = { onResume(task.id) },
+                onRemove = { onRemove(task.id) },
             )
         }
     }

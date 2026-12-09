@@ -1785,7 +1785,30 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (tracks.isEmpty()) return
         val known = _state.value.downloads.map { it.id }.toSet()
         val added = tracks.count { it.id !in known }
-        container.downloads.enqueue(tracks, quality)
+        // Album page rows carry no album title; take it from the open album.
+        val open = _state.value.album?.album
+        val named = tracks.map { track ->
+            if (track.album.isNotEmpty() || open == null || open.title.isEmpty() || track.albumKey != open.id) {
+                track
+            } else {
+                Track(
+                    rawId = track.number,
+                    title = track.title,
+                    artist = track.artist,
+                    album = open.title,
+                    albumId = track.albumKey,
+                    duration = track.duration,
+                    orderNo = track.orderNo,
+                    episode = track.episode,
+                    isPaid = track.isPaid,
+                    isAuthorized = track.isAuthorized,
+                    coverUrl = track.coverUrl,
+                    intro = track.intro,
+                    raw = track.raw,
+                )
+            }
+        }
+        container.downloads.enqueue(named, quality)
         _state.update {
             it.copy(
                 message = if (added > 0) "已加入 $added 个下载任务" else "这些剧集已在下载列表",
