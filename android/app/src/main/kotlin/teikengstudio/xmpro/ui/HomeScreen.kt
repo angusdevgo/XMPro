@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,12 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -153,7 +156,18 @@ fun HomeScreen(
     val isNovel = state.channelId == 22 ||
         state.channels.firstOrNull { it.pageId == state.channelId }?.title == "小说"
 
-    Column(Modifier.fillMaxSize()) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val topGlow = Brush.verticalGradient(
+        0f to scheme.primaryContainer.copy(alpha = if (isDark) 0.14f else 0.22f),
+        0.34f to Color.Transparent,
+    )
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(topGlow),
+    ) {
         AnimatedVisibility(
             visible = barsVisible || showingSearch,
             enter = expandVertically() + fadeIn(),
@@ -185,43 +199,69 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 44.dp),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
+                        val trackShape = CircleShape
+                        val trackFill = if (isDark) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    scheme.surfaceContainerHigh.copy(alpha = 0.56f),
+                                    scheme.surfaceContainerLow.copy(alpha = 0.44f),
+                                ),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.80f),
+                                    scheme.surfaceContainerLow.copy(alpha = 0.68f),
+                                ),
+                            )
+                        }
+                        val trackRim = if (isDark) {
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.16f), scheme.outlineVariant.copy(alpha = 0.16f)),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.96f), scheme.outlineVariant.copy(alpha = 0.28f)),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 40.dp)
+                                .clip(trackShape)
+                                .background(trackFill)
+                                .border(0.8.dp, trackRim, trackShape)
+                                .padding(3.dp),
                         ) {
-                            items(state.channels, key = { it.pageId }) { channel ->
-                                ChannelTabItem(
-                                    selected = channel.pageId == state.channelId,
-                                    label = channel.title,
-                                    onClick = { onSelectChannel(channel.pageId) },
-                                )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                items(state.channels, key = { it.pageId }) { channel ->
+                                    ChannelTabItem(
+                                        selected = channel.pageId == state.channelId,
+                                        label = channel.title,
+                                        onClick = { onSelectChannel(channel.pageId) },
+                                    )
+                                }
                             }
                         }
                         IconButton(
                             onClick = { editingChannels = true },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .size(36.dp),
+                                .size(34.dp),
                         ) {
                             Icon(
                                 Icons.Filled.Tune,
                                 contentDescription = "编辑频道",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
                                 modifier = Modifier.size(17.dp),
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(0.5.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    )
                 }
                 if (!showingSearch && state.tabs.isNotEmpty()) {
                     LazyRow(
@@ -365,14 +405,13 @@ fun HomeScreen(
                             onOpenAll = { pickingCategory = true },
                         )
                     }
-                    itemsIndexed(
+                    items(
                         state.categoryAlbums,
-                        key = { _, album -> "cat-${album.id}" },
-                    ) { index, album ->
+                        key = { album -> "cat-${album.id}" },
+                    ) { album ->
                         CompactAlbumRow(
                             album = album,
                             stats = state.categoryAlbumStats[album.id],
-                            showDivider = index < state.categoryAlbums.lastIndex,
                             onClick = { onOpenAlbum(album.id) },
                         )
                     }
@@ -429,14 +468,13 @@ fun HomeScreen(
                         )
                     }
                     if (state.novelSubcategory != null) {
-                        itemsIndexed(
+                        items(
                             state.novelAlbums,
-                            key = { _, album -> "novel-${album.id}" },
-                        ) { index, album ->
+                            key = { album -> "novel-${album.id}" },
+                        ) { album ->
                             CompactAlbumRow(
                                 album = album,
                                 stats = state.novelAlbumStats[album.id],
-                                showDivider = index < state.novelAlbums.lastIndex,
                                 onClick = { onOpenAlbum(album.id) },
                             )
                         }
@@ -1225,27 +1263,50 @@ private fun ChannelTabItem(
     label: String,
     onClick: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val bubbleShape = CircleShape
+    val bubbleModifier = if (selected) {
+        val fill = if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    scheme.primaryContainer.copy(alpha = 0.88f),
+                    scheme.primaryContainer.copy(alpha = 0.72f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    scheme.primaryContainer.copy(alpha = 0.96f),
+                    scheme.primaryContainer.copy(alpha = 0.78f),
+                ),
+            )
+        }
+        val rim = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (isDark) 0.26f else 0.90f),
+                scheme.primary.copy(alpha = 0.22f),
+            ),
+        )
+        Modifier
+            .clip(bubbleShape)
+            .background(fill)
+            .border(0.75.dp, rim, bubbleShape)
+    } else {
+        Modifier.clip(bubbleShape)
+    }
+    Box(
+        modifier = bubbleModifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 18.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = if (selected) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
             maxLines = 1,
-        )
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(18.dp)
-                .height(2.5.dp)
-                .clip(CircleShape)
-                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
         )
     }
 }
@@ -1302,26 +1363,75 @@ private fun SortToggleChip(
 private fun CompactAlbumRow(
     album: Album,
     stats: HomeAlbumStats?,
-    showDivider: Boolean,
     onClick: () -> Unit,
 ) {
-    Column(
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val cardShape = RoundedCornerShape(20.dp)
+    val fillBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                scheme.surfaceContainerHigh.copy(alpha = 0.52f),
+                scheme.surfaceContainerLow.copy(alpha = 0.40f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.80f),
+                scheme.surfaceContainerLow.copy(alpha = 0.68f),
+            ),
+        )
+    }
+    val rimBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.16f),
+                scheme.outlineVariant.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.04f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.96f),
+                scheme.outlineVariant.copy(alpha = 0.28f),
+            ),
+        )
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(
+                if (!isDark) {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = cardShape,
+                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                        spotColor = Color.Black.copy(alpha = 0.08f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .clip(cardShape)
+            .background(fillBrush)
+            .border(0.8.dp, rimBrush, cardShape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(74.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .size(78.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
                 if (album.coverUrl != null) {
@@ -1335,7 +1445,7 @@ private fun CompactAlbumRow(
                     Icon(
                         Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(26.dp),
                     )
                 }
@@ -1348,7 +1458,7 @@ private fun CompactAlbumRow(
                     text = album.title,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = scheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1357,14 +1467,14 @@ private fun CompactAlbumRow(
                     Text(
                         text = desc,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.84f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 3.dp),
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
                 Row(
-                    modifier = Modifier.padding(top = 5.dp),
+                    modifier = Modifier.padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1377,7 +1487,7 @@ private fun CompactAlbumRow(
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.74f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -1387,24 +1497,15 @@ private fun CompactAlbumRow(
                         Text(
                             text = "完结",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onPrimaryContainer,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(scheme.primaryContainer.copy(alpha = 0.65f))
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
                         )
                     }
                 }
             }
-        }
-        if (showDivider) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 102.dp, end = 16.dp)
-                    .height(0.5.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            )
         }
     }
 }
