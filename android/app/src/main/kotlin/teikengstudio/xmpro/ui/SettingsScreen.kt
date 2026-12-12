@@ -100,6 +100,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -2705,29 +2706,59 @@ private fun AboutPage(
             Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val iconShape = RoundedCornerShape(26.dp)
+            val iconBgBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF1A4D38),
+                    Color(0xFF103828),
+                    Color(0xFF0A2419),
+                ),
+            )
+            val iconRimBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
+                    Color(0xFF8CD5B5).copy(alpha = if (isDark) 0.16f else 0.24f),
+                    Color.Black.copy(alpha = 0.22f),
+                ),
+            )
+            val iconGlossBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.04f),
+                    Color.Transparent,
+                ),
+            )
             Box(
                 Modifier
-                    .size(98.dp)
+                    .size(94.dp)
                     .shadow(
-                        elevation = if (isDark) 0.dp else 14.dp,
-                        shape = RoundedCornerShape(26.dp),
-                        ambientColor = scheme.primary.copy(alpha = 0.25f),
-                        spotColor = scheme.primary.copy(alpha = 0.28f),
+                        elevation = if (isDark) 8.dp else 16.dp,
+                        shape = iconShape,
+                        ambientColor = Color(0xFF0D2E20).copy(alpha = 0.35f),
+                        spotColor = Color(0xFF0D2E20).copy(alpha = 0.40f),
                         clip = false,
                     )
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(scheme.primaryContainer)
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = if (isDark) 0.22f else 0.75f),
-                        RoundedCornerShape(26.dp),
-                    ),
+                    .clip(iconShape)
+                    .background(iconBgBrush)
+                    .border(1.1.dp, iconRimBrush, iconShape),
                 contentAlignment = Alignment.Center,
             ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .align(Alignment.TopCenter)
+                        .background(iconGlossBrush),
+                )
                 Image(
                     painter = painterResource(R.mipmap.ic_launcher_foreground),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = "XMPro",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.24f
+                            scaleY = 1.24f
+                        },
                 )
             }
             Text(
