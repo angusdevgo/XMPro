@@ -113,6 +113,16 @@ data class UiState(
     val novelHasMore: Boolean = false,
     val novelLoading: Boolean = false,
     val novelLoadingMore: Boolean = false,
+    val rankings: List<teikengstudio.xmpro.model.RankingListInfo> = emptyList(),
+    val selectedRankingKey: String? = null,
+    val rankingAlbums: List<Album> = emptyList(),
+    val rankingAlbumStats: Map<String, HomeAlbumStats> = emptyMap(),
+    val rankingTotal: Int = 0,
+    val rankingPage: Int = 0,
+    val rankingHasMore: Boolean = false,
+    val rankingLoading: Boolean = false,
+    val rankingLoadingMore: Boolean = false,
+    val rankingError: String? = null,
     val subscriptions: List<SubscriptionItem> = emptyList(),
     val moreSubscriptions: Boolean = false,
     val updates: List<UpdateItem> = emptyList(),
@@ -205,8 +215,11 @@ data class UiState(
     val socialUsers: List<teikengstudio.xmpro.model.SocialUser> = emptyList(),
     val socialLoading: Boolean = false,
     val favoriteIds: Set<String> = emptySet(),
-    /** Comments sheet for the playing track. */
+    /** Comments sheet for the playing track or open album ("track" / "album"). */
     val commentsOpen: Boolean = false,
+    val commentsScope: String = "track",
+    val commentsHot: Boolean = true,
+    val commentsAlbumId: String? = null,
     val comments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
     val commentsLoading: Boolean = false,
     val commentsError: String? = null,
@@ -428,12 +441,21 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 val channels = withContext(Dispatchers.IO) { experience.channels() }
                 if (channels.isEmpty()) throw XmlyException("invalid_home", "首页频道为空")
                 val (visible, hidden) = splitChannels(channels)
-                val selected = _state.value.channelId.takeIf { id -> visible.any { it.pageId == id } }
-                    ?: visible.first().pageId
+                val currentChannel = _state.value.channelId
+                val selected = if (currentChannel == teikengstudio.xmpro.model.RANKING_CHANNEL_ID) {
+                    currentChannel
+                } else {
+                    currentChannel.takeIf { id -> visible.any { it.pageId == id } }
+                        ?: visible.first().pageId
+                }
                 _state.update {
                     it.copy(channels = visible, hiddenChannels = hidden, channelId = selected)
                 }
-                loadChannel(experience, selected, null)
+                if (selected == teikengstudio.xmpro.model.RANKING_CHANNEL_ID) {
+                    loadRankings(experience, force = true)
+                } else {
+                    loadChannel(experience, selected, null)
+                }
                 loadCategoriesAndFirstPage(experience)
             } catch (error: Exception) {
                 _state.update { it.copy(homeLoading = false, homeError = describe(error)) }
@@ -508,6 +530,26 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun selectChannel(pageId: Int) {
         if (_state.value.channelId == pageId) return
+        if (pageId == teikengstudio.xmpro.model.RANKING_CHANNEL_ID) {
+            _state.update {
+                it.copy(
+                    channelId = pageId,
+                    homeLoading = false,
+                    homeError = null,
+                    tabs = emptyList(),
+                    tabId = null,
+                )
+            }
+            if (_state.value.rankings.isEmpty() || _state.value.rankingAlbums.isEmpty()) {
+                viewModelScope.launch {
+                    val experience = withContext(Dispatchers.IO) {
+                        XmlyExperience(container.client(container.activeAccount))
+                    }
+                    loadRankings(experience, force = false)
+                }
+            }
+            return
+        }
         _state.update {
             it.copy(channelId = pageId, homeLoading = true, homeError = null, sections = emptyList(), tabId = null)
         }
@@ -519,6 +561,127 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 loadChannel(experience, pageId, null)
             }.onFailure { error ->
                 _state.update { it.copy(homeLoading = false, homeError = describe(error)) }
+            }
+        }
+    }
+
+    private suspend fun loadRankings(experience: XmlyExperience, force: Boolean) {
+        _state.update { it.copy(rankingLoading = true, rankingError = null, homeLoading = false) }
+        try {
+            val lists = if (!force && _state.value.rankings.isNotEmpty()) {
+                _state.value.rankings
+            } else {
+                withContext(Dispatchers.IO) { experience.rankingLists() }
+            }
+            if (lists.isEmpty()) {
+                _state.update { it.copy(rankingLoading = false, rankingError = "暂无可用榜单") }
+                return
+            }
+            val selected = _state.value.selectedRankingKey
+                ?.let { key -> lists.firstOrNull { it.key == key } }
+                ?: lists.first()
+            val page = withContext(Dispatchers.IO) {
+                experience.rankingAlbums(selected, page = 1)
+            }
+            _state.update {
+                it.copy(
+                    rankings = lists,
+                    selectedRankingKey = selected.key,
+                    rankingAlbums = page.albums,
+                    rankingAlbumStats = page.stats,
+                    rankingTotal = page.total,
+                    rankingPage = 1,
+                    rankingHasMore = page.hasMore,
+                    rankingLoading = false,
+                    rankingLoadingMore = false,
+                    rankingError = null,
+                )
+            }
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(
+                    rankingLoading = false,
+                    rankingLoadingMore = false,
+                    rankingError = describe(error),
+                )
+            }
+        }
+    }
+
+    fun selectRanking(key: String) {
+        val current = _state.value
+        val target = current.rankings.firstOrNull { it.key == key } ?: return
+        if (current.selectedRankingKey == key && current.rankingAlbums.isNotEmpty()) return
+        _state.update {
+            it.copy(
+                selectedRankingKey = key,
+                rankingAlbums = emptyList(),
+                rankingAlbumStats = emptyMap(),
+                rankingTotal = 0,
+                rankingPage = 0,
+                rankingHasMore = false,
+                rankingLoading = true,
+                rankingLoadingMore = false,
+                rankingError = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    XmlyExperience(container.client(container.activeAccount))
+                        .rankingAlbums(target, page = 1)
+                }
+                if (_state.value.selectedRankingKey != key) return@launch
+                _state.update {
+                    it.copy(
+                        rankingAlbums = page.albums,
+                        rankingAlbumStats = page.stats,
+                        rankingTotal = page.total,
+                        rankingPage = 1,
+                        rankingHasMore = page.hasMore,
+                        rankingLoading = false,
+                    )
+                }
+            } catch (error: Exception) {
+                if (_state.value.selectedRankingKey != key) return@launch
+                _state.update {
+                    it.copy(rankingLoading = false, rankingError = describe(error))
+                }
+            }
+        }
+    }
+
+    fun loadMoreRankingAlbums() {
+        val current = _state.value
+        if (current.rankingLoading || current.rankingLoadingMore || !current.rankingHasMore) return
+        val key = current.selectedRankingKey ?: return
+        val target = current.rankings.firstOrNull { it.key == key } ?: return
+        val nextPage = current.rankingPage + 1
+        _state.update { it.copy(rankingLoadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    XmlyExperience(container.client(container.activeAccount))
+                        .rankingAlbums(target, page = nextPage)
+                }
+                if (_state.value.selectedRankingKey != key) return@launch
+                _state.update { state ->
+                    val existing = state.rankingAlbums.mapTo(mutableSetOf()) { it.id }
+                    val merged = state.rankingAlbums + page.albums.filter { existing.add(it.id) }
+                    state.copy(
+                        rankingAlbums = merged,
+                        rankingAlbumStats = state.rankingAlbumStats + page.stats,
+                        rankingTotal = page.total.coerceAtLeast(merged.size),
+                        rankingPage = nextPage,
+                        rankingHasMore = page.hasMore,
+                        rankingLoadingMore = false,
+                    )
+                }
+            } catch (error: Exception) {
+                if (_state.value.selectedRankingKey != key) return@launch
+                _state.update {
+                    it.copy(rankingLoadingMore = false, message = describe(error))
+                }
             }
         }
     }
@@ -1639,12 +1802,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     // ------------------------------------------------------------------ comments
 
-    /** Opens the comment sheet for whatever is playing. */
+    /** Opens the comment sheet for whatever is playing (defaults to track scope). */
     fun openComments() {
         val track = _state.value.playing ?: return
         _state.update {
             it.copy(
                 commentsOpen = true,
+                commentsScope = "track",
+                commentsAlbumId = track.albumKey.ifEmpty { null },
                 comments = emptyList(),
                 commentsPage = 0,
                 commentsTotal = 0,
@@ -1655,18 +1820,134 @@ class MainViewModel(private val context: Context, private val container: AppCont
         loadComments(track.number, 1)
     }
 
+    /** Opens the album-level ("全书") comment sheet for [albumId]. */
+    fun openAlbumComments(albumId: String) {
+        val clean = albumId.trim()
+        if (clean.isEmpty()) return
+        _state.update {
+            it.copy(
+                commentsOpen = true,
+                commentsScope = "album",
+                commentsAlbumId = clean,
+                comments = emptyList(),
+                commentsPage = 0,
+                commentsTotal = 0,
+                commentsHasMore = false,
+                commentsError = null,
+            )
+        }
+        loadAlbumComments(clean, 1, _state.value.commentsHot)
+    }
+
+    fun setCommentsScope(scope: String) {
+        val normalized = if (scope == "album") "album" else "track"
+        val current = _state.value
+        if (current.commentsScope == normalized && current.comments.isNotEmpty()) return
+        if (normalized == "album") {
+            val albumId = current.commentsAlbumId
+                ?: current.playing?.albumKey?.takeIf { it.isNotEmpty() }
+                ?: current.album?.album?.id
+                ?: return
+            _state.update {
+                it.copy(
+                    commentsScope = "album",
+                    commentsAlbumId = albumId,
+                    comments = emptyList(),
+                    commentsPage = 0,
+                    commentsTotal = 0,
+                    commentsHasMore = false,
+                    commentsError = null,
+                )
+            }
+            loadAlbumComments(albumId, 1, current.commentsHot)
+        } else {
+            val track = current.playing ?: return
+            _state.update {
+                it.copy(
+                    commentsScope = "track",
+                    comments = emptyList(),
+                    commentsPage = 0,
+                    commentsTotal = 0,
+                    commentsHasMore = false,
+                    commentsError = null,
+                )
+            }
+            loadComments(track.number, 1)
+        }
+    }
+
+    fun setCommentsHot(hot: Boolean) {
+        val current = _state.value
+        if (current.commentsHot == hot && current.comments.isNotEmpty()) return
+        val albumId = current.commentsAlbumId
+            ?: current.album?.album?.id
+            ?: current.playing?.albumKey?.takeIf { it.isNotEmpty() }
+            ?: return
+        _state.update {
+            it.copy(
+                commentsHot = hot,
+                comments = emptyList(),
+                commentsPage = 0,
+                commentsTotal = 0,
+                commentsHasMore = false,
+                commentsError = null,
+            )
+        }
+        loadAlbumComments(albumId, 1, hot)
+    }
+
     fun closeComments() { _state.update { it.copy(commentsOpen = false) } }
 
     fun loadMoreComments() {
         val current = _state.value
         if (current.commentsLoading || !current.commentsHasMore) return
-        val track = current.playing ?: return
-        loadComments(track.number, current.commentsPage + 1)
+        if (current.commentsScope == "album") {
+            val albumId = current.commentsAlbumId ?: return
+            loadAlbumComments(albumId, current.commentsPage + 1, current.commentsHot)
+        } else {
+            val track = current.playing ?: return
+            loadComments(track.number, current.commentsPage + 1)
+        }
     }
 
     fun retryComments() {
-        val track = _state.value.playing ?: return
-        loadComments(track.number, 1)
+        val current = _state.value
+        if (current.commentsScope == "album") {
+            val albumId = current.commentsAlbumId ?: return
+            loadAlbumComments(albumId, 1, current.commentsHot)
+        } else {
+            val track = current.playing ?: return
+            loadComments(track.number, 1)
+        }
+    }
+
+    private fun loadAlbumComments(albumId: String, page: Int, hot: Boolean) {
+        val identity = container.activeAccount
+        _state.update { it.copy(commentsLoading = true, commentsError = null) }
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    container.client(identity).albumComments(albumId, page = page, hot = hot)
+                }
+                _state.update { state ->
+                    if (state.commentsScope != "album" || state.commentsAlbumId != albumId || state.commentsHot != hot) {
+                        return@update state
+                    }
+                    state.copy(
+                        comments = if (page <= 1) result.comments else state.comments + result.comments,
+                        commentsPage = result.page,
+                        commentsTotal = result.total,
+                        commentsHasMore = result.hasMore,
+                        commentsLoading = false,
+                        commentsError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(commentsLoading = false, commentsError = describe(error))
+                }
+            }
+        }
     }
 
     private fun loadComments(number: String, page: Int) {
@@ -1785,7 +2066,30 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (tracks.isEmpty()) return
         val known = _state.value.downloads.map { it.id }.toSet()
         val added = tracks.count { it.id !in known }
-        container.downloads.enqueue(tracks, quality)
+        // Album page rows carry no album title; take it from the open album.
+        val open = _state.value.album?.album
+        val named = tracks.map { track ->
+            if (track.album.isNotEmpty() || open == null || open.title.isEmpty() || track.albumKey != open.id) {
+                track
+            } else {
+                Track(
+                    rawId = track.number,
+                    title = track.title,
+                    artist = track.artist,
+                    album = open.title,
+                    albumId = track.albumKey,
+                    duration = track.duration,
+                    orderNo = track.orderNo,
+                    episode = track.episode,
+                    isPaid = track.isPaid,
+                    isAuthorized = track.isAuthorized,
+                    coverUrl = track.coverUrl,
+                    intro = track.intro,
+                    raw = track.raw,
+                )
+            }
+        }
+        container.downloads.enqueue(named, quality)
         _state.update {
             it.copy(
                 message = if (added > 0) "已加入 $added 个下载任务" else "这些剧集已在下载列表",
@@ -1798,6 +2102,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun resumeDownload(id: String) = container.downloads.resume(id)
 
     fun removeDownload(id: String) = container.downloads.remove(id)
+
+    fun pauseDownloads(ids: List<String>) = container.downloads.pause(ids)
+
+    fun resumeDownloads(ids: List<String>) = container.downloads.resume(ids)
+
+    fun removeDownloads(ids: List<String>) = container.downloads.remove(ids)
 
     fun clearFinishedDownloads() {
         container.downloads.clearFinished()
@@ -2792,12 +3102,19 @@ class MainViewModel(private val context: Context, private val container: AppCont
     }
 
     fun setSubscribed(albumId: String, subscribed: Boolean) {
-        val open = _state.value.album?.album?.takeIf { it.id == albumId }
+        val openPage = _state.value.album?.takeIf { it.album.id == albumId }
+        val open = openPage?.album
+        val anchorUid = (open?.raw?.get("uid")
+            ?: open?.raw?.get("anchorUid")
+            ?: openPage?.tracks?.firstOrNull()?.raw?.get("uid"))
+            ?.toString()
+            ?.substringBefore('.')
+            ?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) && it != "0" }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     val identity = container.activeAccount ?: throw XmlyException("login_required", "请先登录")
-                    XmlyExperience(container.client(identity)).setSubscribed(albumId, subscribed)
+                    XmlyExperience(container.client(identity)).setSubscribed(albumId, subscribed, anchorUid)
                 }
                 // Subscribing used to leave the list untouched, so the album page
                 // kept reading "not subscribed" until the whole app reloaded.

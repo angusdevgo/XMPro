@@ -42,7 +42,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -272,6 +277,9 @@ fun SettingsScreen(
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (String) -> Unit = {},
     onRemoveDownload: (String) -> Unit = {},
+    onPauseDownloads: (List<String>) -> Unit = {},
+    onResumeDownloads: (List<String>) -> Unit = {},
+    onRemoveDownloads: (List<String>) -> Unit = {},
     onClearDownloads: () -> Unit = {},
     onPlayDownload: (teikengstudio.xmpro.model.Track) -> Unit = {},
     onCloseSocial: () -> Unit,
@@ -335,7 +343,9 @@ fun SettingsScreen(
     ) {
         AnimatedContent(
             targetState = page,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
             transitionSpec = {
                 val enteringSubpage = targetState != SettingsPage.Root
                 if (enteringSubpage) {
@@ -577,18 +587,20 @@ fun SettingsScreen(
                         }
                     }
 
-                    SettingsPage.Downloads -> {
-                        PageHeader("下载", onBack = { page = SettingsPage.Root })
-                        DownloadsPage(
-                            tasks = state.downloads,
-                            bottomInset = bottomInset,
-                            onPlay = onPlayDownload,
-                            onPause = onPauseDownload,
-                            onResume = onResumeDownload,
-                            onRemove = onRemoveDownload,
-                            onClearAll = onClearDownloads,
-                        )
-                    }
+                    SettingsPage.Downloads -> DownloadsPage(
+                        tasks = state.downloads,
+                        bottomInset = bottomInset,
+                        header = { title, onBack -> PageHeader(title, onBack = onBack) },
+                        onExit = { page = SettingsPage.Root },
+                        onPlay = onPlayDownload,
+                        onPause = onPauseDownload,
+                        onResume = onResumeDownload,
+                        onRemove = onRemoveDownload,
+                        onPauseMany = onPauseDownloads,
+                        onResumeMany = onResumeDownloads,
+                        onRemoveMany = onRemoveDownloads,
+                        onClearFinished = onClearDownloads,
+                    )
 
                     SettingsPage.Appearance -> {
                         PageHeader("外观", onBack = { page = SettingsPage.Root })

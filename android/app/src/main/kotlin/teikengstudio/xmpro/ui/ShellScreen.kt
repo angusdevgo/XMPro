@@ -167,11 +167,9 @@ fun ShellScreen(
         // inherits the theme text colour from here. Without it, any Text that
         // does not set its own colour falls back to Compose's default black.
         ThemedContent {
+        val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
         Box(
-            Modifier
-                .fillMaxSize()
-                // safeDrawing covers both the status bar and any display cutout.
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+            Modifier.fillMaxSize(),
         ) {
             AnimatedContent(
                 targetState = selected,
@@ -181,7 +179,8 @@ fun ShellScreen(
                 label = "tabTransition",
             ) { destination ->
                 when (destination) {
-                    Destination.Home -> HomeScreen(
+                    Destination.Home -> Box(Modifier.fillMaxSize().then(topInset)) {
+                        HomeScreen(
                         state = state,
                         bottomInset = contentBottom,
                         onSearch = viewModel::search,
@@ -203,6 +202,8 @@ fun ShellScreen(
                         onSelectNovelSubcategory = viewModel::selectNovelSubcategory,
                         onSelectNovelSort = viewModel::selectNovelSort,
                         onLoadMoreNovel = viewModel::loadMoreNovelAlbums,
+                        onSelectRanking = viewModel::selectRanking,
+                        onLoadMoreRanking = viewModel::loadMoreRankingAlbums,
                         onMoveChannel = viewModel::moveChannel,
                         onHideChannel = viewModel::hideChannel,
                         onShowChannel = viewModel::showChannel,
@@ -210,8 +211,10 @@ fun ShellScreen(
                         barsVisible = barsVisible,
                         onBarsHidden = { barsHidden = it },
                     )
+                    }
 
-                    Destination.Listening -> ListeningScreen(
+                    Destination.Listening -> Box(Modifier.fillMaxSize().then(topInset)) {
+                        ListeningScreen(
                         state = state,
                         bottomInset = contentBottom,
                         onRefresh = viewModel::refreshListening,
@@ -233,6 +236,7 @@ fun ShellScreen(
                         barsVisible = barsVisible,
                         onBarsHidden = { barsHidden = it },
                     )
+                    }
 
                     Destination.Settings -> SettingsScreen(
                         state = state,
@@ -275,7 +279,10 @@ fun ShellScreen(
                         onPauseDownload = viewModel::pauseDownload,
                         onResumeDownload = viewModel::resumeDownload,
                         onRemoveDownload = viewModel::removeDownload,
-                        onClearDownloads = viewModel::clearAllDownloads,
+                        onPauseDownloads = viewModel::pauseDownloads,
+                        onResumeDownloads = viewModel::resumeDownloads,
+                        onRemoveDownloads = viewModel::removeDownloads,
+                        onClearDownloads = viewModel::clearFinishedDownloads,
                         onPlayDownload = { viewModel.play(it) },
                         onCloseSocial = viewModel::closeSocial,
                         onOpenUser = viewModel::openUser,
@@ -312,15 +319,17 @@ fun ShellScreen(
                     targetOffsetX = { it / 4 },
                 ) + fadeOut(tween(160)),
             ) {
-                UserScreen(
-                    state = state,
-                    bottomInset = contentBottom,
-                    onBack = viewModel::closeUser,
-                    onOpenAlbum = { albumId ->
-                        viewModel.closeUser()
-                        viewModel.openAlbum(albumId)
-                    },
-                )
+                Box(Modifier.fillMaxSize().then(topInset)) {
+                    UserScreen(
+                        state = state,
+                        bottomInset = contentBottom,
+                        onBack = viewModel::closeUser,
+                        onOpenAlbum = { albumId ->
+                            viewModel.closeUser()
+                            viewModel.openAlbum(albumId)
+                        },
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -334,17 +343,37 @@ fun ShellScreen(
                     targetOffsetX = { it / 4 },
                 ) + fadeOut(tween(160)),
             ) {
-                AlbumScreen(
-                    state = state,
-                    bottomInset = contentBottom,
-                    onBack = viewModel::closeAlbum,
-                    onPlay = viewModel::playAlbum,
-                    onResume = viewModel::playAlbumFrom,
-                    onSubscribe = viewModel::setSubscribed,
-                    onSelectRange = viewModel::setAlbumRange,
-                    onDownload = viewModel::downloadTracks,
-                )
+                Box(Modifier.fillMaxSize().then(topInset)) {
+                    AlbumScreen(
+                        state = state,
+                        bottomInset = contentBottom,
+                        onBack = viewModel::closeAlbum,
+                        onPlay = viewModel::playAlbum,
+                        onResume = viewModel::playAlbumFrom,
+                        onSubscribe = viewModel::setSubscribed,
+                        onSelectRange = viewModel::setAlbumRange,
+                        onDownload = viewModel::downloadTracks,
+                        onOpenComments = viewModel::openAlbumComments,
+                    )
+                }
             }
+        }
+
+        if (!playerOpen && state.commentsOpen) {
+            CommentsSheet(
+                total = state.commentsTotal,
+                comments = state.comments,
+                loading = state.commentsLoading,
+                error = state.commentsError,
+                hasMore = state.commentsHasMore,
+                onLoadMore = viewModel::loadMoreComments,
+                onRetry = viewModel::retryComments,
+                onDismiss = viewModel::closeComments,
+                scope = state.commentsScope,
+                canSwitchScope = false,
+                hot = state.commentsHot,
+                onSelectHot = viewModel::setCommentsHot,
+            )
         }
 
         if (state.updatePrompt) {
@@ -412,6 +441,8 @@ fun ShellScreen(
                     onToggleDanmaku = { viewModel.setDanmakuEnabled(!state.danmakuEnabled) },
                     onDownload = { quality -> state.playing?.let { viewModel.downloadTracks(listOf(it), quality) } },
                     commentsOpen = state.commentsOpen,
+                    commentsScope = state.commentsScope,
+                    commentsHot = state.commentsHot,
                     comments = state.comments,
                     commentsLoading = state.commentsLoading,
                     commentsError = state.commentsError,
@@ -421,6 +452,8 @@ fun ShellScreen(
                     onCloseComments = viewModel::closeComments,
                     onLoadMoreComments = viewModel::loadMoreComments,
                     onRetryComments = viewModel::retryComments,
+                    onSelectCommentsScope = viewModel::setCommentsScope,
+                    onSelectCommentsHot = viewModel::setCommentsHot,
                 )
             }
         }

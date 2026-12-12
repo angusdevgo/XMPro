@@ -1,7 +1,19 @@
 package teikengstudio.xmpro.model
 
+/** Built-in virtual channel id for the full official rankings tab. */
+const val RANKING_CHANNEL_ID = -100
+
 /** A home channel ("推荐", "小说", …) shown as a top tab. */
 data class HomeChannel(val pageId: Int, val title: String)
+
+/** Metadata for one official Ximalaya album ranking list (e.g. "有声书每日TOP100"). */
+data class RankingListInfo(
+    val id: Int,
+    val key: String,
+    val title: String,
+    val subtitle: String = "",
+    val coverUrl: String? = null,
+)
 
 /** A secondary tab inside one channel. */
 data class HomeTab(val tabId: Int, val title: String)

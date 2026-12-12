@@ -86,6 +86,8 @@ import teikengstudio.xmpro.model.HomeCategoryGroup
 import teikengstudio.xmpro.model.HomeChannel
 import teikengstudio.xmpro.model.HomeSection
 import teikengstudio.xmpro.model.HomeSubcategory
+import teikengstudio.xmpro.model.RANKING_CHANNEL_ID
+import teikengstudio.xmpro.model.RankingListInfo
 import teikengstudio.xmpro.model.Track
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -112,6 +114,8 @@ fun HomeScreen(
     onSelectNovelSubcategory: (String?) -> Unit = {},
     onSelectNovelSort: (Int) -> Unit = {},
     onLoadMoreNovel: () -> Unit = {},
+    onSelectRanking: (String) -> Unit = {},
+    onLoadMoreRanking: () -> Unit = {},
     onMoveChannel: (Int, Int) -> Unit = { _, _ -> },
     onHideChannel: (Int) -> Unit = {},
     onShowChannel: (Int) -> Unit = {},
@@ -155,6 +159,7 @@ fun HomeScreen(
         state.channels.firstOrNull { it.pageId == state.channelId }?.title == "推荐"
     val isNovel = state.channelId == 22 ||
         state.channels.firstOrNull { it.pageId == state.channelId }?.title == "小说"
+    val isRankingChannel = state.channelId == RANKING_CHANNEL_ID
 
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
@@ -246,6 +251,13 @@ fun HomeScreen(
                                         onClick = { onSelectChannel(channel.pageId) },
                                     )
                                 }
+                                item(key = "ranking-channel") {
+                                    ChannelTabItem(
+                                        selected = isRankingChannel,
+                                        label = "榜单",
+                                        onClick = { onSelectChannel(RANKING_CHANNEL_ID) },
+                                    )
+                                }
                             }
                         }
                         IconButton(
@@ -297,7 +309,7 @@ fun HomeScreen(
                 }
             }
         }
-        if (state.homeLoading && !showingSearch || state.searching) {
+        if ((state.homeLoading || (isRankingChannel && state.rankingLoading)) && !showingSearch || state.searching) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -306,7 +318,11 @@ fun HomeScreen(
                     .clip(CircleShape),
             )
         }
-        val error = if (showingSearch) state.searchError else state.homeError
+        val error = when {
+            showingSearch -> state.searchError
+            isRankingChannel -> state.rankingError
+            else -> state.homeError
+        }
         if (error != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -324,7 +340,7 @@ fun HomeScreen(
             }
         }
         PullToRefreshBox(
-            isRefreshing = state.homeLoading && !showingSearch,
+            isRefreshing = (state.homeLoading || (isRankingChannel && state.rankingLoading)) && !showingSearch,
             onRefresh = { if (!showingSearch) onRefreshHome() },
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -384,6 +400,65 @@ fun HomeScreen(
                         ) {
                             Text(
                                 "没有更多了",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else if (isRankingChannel) {
+                if (state.rankings.isNotEmpty()) {
+                    item(key = "ranking-header") {
+                        RankingDiscoveryHeader(
+                            rankings = state.rankings,
+                            selectedKey = state.selectedRankingKey,
+                            total = state.rankingTotal,
+                            onSelectRanking = onSelectRanking,
+                        )
+                    }
+                }
+                itemsIndexed(
+                    state.rankingAlbums,
+                    key = { _, album -> "rank-${state.selectedRankingKey}-${album.id}" },
+                ) { index, album ->
+                    CompactAlbumRow(
+                        album = album,
+                        stats = state.rankingAlbumStats[album.id],
+                        rank = index + 1,
+                        onClick = { onOpenAlbum(album.id) },
+                    )
+                }
+                if (state.rankingHasMore) {
+                    item(key = "ranking-more") {
+                        LaunchedEffect(state.rankingPage, state.selectedRankingKey) {
+                            onLoadMoreRanking()
+                        }
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (state.rankingLoadingMore) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Text(
+                                    "上滑加载更多",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else if (state.rankingAlbums.isNotEmpty()) {
+                    item(key = "ranking-end") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "已显示全部 ${state.rankingAlbums.size} 部上榜专辑",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1360,9 +1435,84 @@ private fun SortToggleChip(
 }
 
 @Composable
+private fun RankingDiscoveryHeader(
+    rankings: List<RankingListInfo>,
+    selectedKey: String?,
+    total: Int,
+    onSelectRanking: (String) -> Unit,
+) {
+    val selected = rankings.firstOrNull { it.key == selectedKey } ?: rankings.firstOrNull()
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 6.dp),
+    ) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0.90f to Color.Black,
+                            1f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+        ) {
+            items(rankings, key = { it.key }) { item ->
+                PillChip(
+                    selected = item.key == selected?.key,
+                    label = item.title,
+                    compact = true,
+                    onClick = { onSelectRanking(item.key) },
+                )
+            }
+        }
+        if (selected != null && (selected.subtitle.isNotEmpty() || total > 0)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selected.subtitle.isNotEmpty()) {
+                    Text(
+                        text = selected.subtitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (total > 0) {
+                    Text(
+                        text = "TOP $total",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CompactAlbumRow(
     album: Album,
     stats: HomeAlbumStats?,
+    rank: Int? = null,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1448,6 +1598,28 @@ private fun CompactAlbumRow(
                         tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.size(26.dp),
                     )
+                }
+                if (rank != null) {
+                    val badgeBg = when (rank) {
+                        1 -> Color(0xFFD99B26)
+                        2 -> Color(0xFF8A95A5)
+                        3 -> Color(0xFFB87344)
+                        else -> Color.Black.copy(alpha = 0.62f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .clip(RoundedCornerShape(bottomEnd = 10.dp))
+                            .background(badgeBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = rank.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
             Column(

@@ -117,4 +117,57 @@ class CommentTest {
         assertFalse(page.hasMore)
         assertNull(page.comments.firstOrNull())
     }
+
+    @Test
+    fun `albumComments parses album comment list and supports hot vs latest order`() {
+        val body = """
+            {
+              "ret": 0,
+              "msg": "0",
+              "data": {
+                "allCommentsCount": 4945,
+                "comments": {
+                  "pageId": 1,
+                  "maxPageId": 248,
+                  "totalCount": 4945,
+                  "list": [
+                    {
+                      "commentId": 7835867,
+                      "uid": 103273571,
+                      "nickname": "听友甲",
+                      "content": "全书都很精彩",
+                      "likes": 99,
+                      "createdAt": 1700000000000,
+                      "smallHeader": "//imagev2.xmcdn.com/header.jpg",
+                      "replyCount": 1,
+                      "replies": [
+                        {
+                          "replyId": 6039952,
+                          "uid": 399697189,
+                          "nickname": "听友乙",
+                          "content": "同感",
+                          "likes": 5,
+                          "createdAt": 1700000001000
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        mobileServer.enqueue(MockResponse().setBody(body))
+        val page = client().albumComments("291718", page = 1, pageSize = 20, hot = false)
+        val req = mobileServer.takeRequest()
+        assertTrue(req.path!!.startsWith("/album-comment-mobile/web/album/comment/list/query/"))
+        assertTrue(req.path!!.contains("albumId=291718"))
+        assertTrue(req.path!!.contains("order=time-desc"))
+        assertEquals(4945, page.total)
+        assertTrue(page.hasMore)
+        assertEquals(1, page.comments.size)
+        assertEquals("听友甲", page.comments.first().nickname)
+        assertEquals("全书都很精彩", page.comments.first().content)
+        assertEquals(1, page.comments.first().replies.size)
+        assertEquals("同感", page.comments.first().replies.first().content)
+    }
 }

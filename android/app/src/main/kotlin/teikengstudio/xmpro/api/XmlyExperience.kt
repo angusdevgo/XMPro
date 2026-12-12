@@ -13,6 +13,7 @@ import teikengstudio.xmpro.model.HomeContent
 import teikengstudio.xmpro.model.HomeSection
 import teikengstudio.xmpro.model.HomeSubcategory
 import teikengstudio.xmpro.model.HomeTab
+import teikengstudio.xmpro.model.RankingListInfo
 import teikengstudio.xmpro.model.cdnUrl
 import teikengstudio.xmpro.model.SocialCounts
 import teikengstudio.xmpro.model.SocialUser
@@ -207,6 +208,122 @@ class XmlyExperience(private val client: XmlyClient) {
             albums = albums,
             stats = stats,
             total = total,
+            hasMore = hasMore,
+        )
+    }
+
+    /** Full list of official public album rankings (no sign-in required). */
+    fun rankingLists(): List<RankingListInfo> {
+        val payload = client.request(
+            "GET",
+            XmlyClient.MOBILE,
+            "/mobile/discovery/v2/rankingList/group",
+            query = mapOf(
+                "channel" to "and-a1",
+                "device" to "android",
+                "includeActivity" to "true",
+                "includeSpecial" to "true",
+                "scale" to "2",
+                "version" to "9.4.32",
+            ),
+            account = false,
+        )
+        val result = mutableListOf<RankingListInfo>()
+        val seen = mutableSetOf<String>()
+        for (group in rows(payload.opt("datas"))) {
+            for (item in rows(group.opt("list"))) {
+                if (text(item.opt("contentType")) != "album") continue
+                val id = integer(item.opt("rankingListId")) ?: continue
+                val key = text(item.opt("key")).trim()
+                val title = text(item.opt("title")).trim()
+                if (id <= 0 || key.isEmpty() || title.isEmpty() || !seen.add(key)) continue
+                result += RankingListInfo(
+                    id = id,
+                    key = key,
+                    title = title,
+                    subtitle = text(item.opt("subtitle")).trim(),
+                    coverUrl = cdnUrl(text(item.opt("coverPath")).takeIf { it.isNotEmpty() }),
+                )
+            }
+        }
+        return result
+    }
+
+    /** One page of ranked albums from an official ranking list (supports full Top 100+). */
+    fun rankingAlbums(
+        ranking: RankingListInfo,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): CategoryAlbumPage {
+        paging(page, pageSize)
+        val payload = client.request(
+            "GET",
+            XmlyClient.MOBILE,
+            "/mobile/discovery/v3/rankingList/album",
+            query = mapOf(
+                "device" to "android",
+                "key" to ranking.key,
+                "pageId" to page.toString(),
+                "pageSize" to pageSize.toString(),
+                "rankingListId" to ranking.id.toString(),
+                "version" to "9.4.32",
+                "target" to "main",
+            ),
+            account = false,
+        )
+        val total = integer(payload.opt("totalCount")) ?: 0
+        val maxPage = integer(payload.opt("maxPageId")) ?: 0
+        val albums = mutableListOf<Album>()
+        val stats = linkedMapOf<String, HomeAlbumStats>()
+        val seen = mutableSetOf<String>()
+        for (row in rows(payload.opt("list"))) {
+            val albumId = text(row.opt("albumId")).ifEmpty { text(row.opt("id")) }
+            if (albumId.isEmpty()) continue
+            val id = runCatching { xmlyIdentifier(albumId) }.getOrNull() ?: continue
+            if (!seen.add(id)) continue
+            val title = text(row.opt("title")).trim()
+            if (title.isEmpty()) continue
+            val artist = text(row.opt("nickname")).trim()
+            val intro = text(row.opt("intro")).trim()
+            val cover = cdnUrl(
+                text(row.opt("coverMiddle"))
+                    .ifEmpty { text(row.opt("albumCoverUrl290")) }
+                    .ifEmpty { text(row.opt("coverSmall")) }
+                    .takeIf { it.isNotEmpty() },
+            )
+            val trackCount = integer(row.opt("tracksCounts")) ?: integer(row.opt("tracks")) ?: 0
+            val uid = long(row.opt("uid"))
+            val plain = buildMap<String, Any?> {
+                put("albumTitle", title)
+                put("albumIntro", intro)
+                put("nickname", artist)
+                put("cover_url", cover)
+                if (uid != null && uid > 0) put("uid", uid)
+            }.toPlainMap()
+            albums += Album(
+                rawId = id,
+                title = title,
+                artist = artist,
+                intro = intro,
+                coverUrl = cover,
+                total = trackCount,
+                raw = publicRaw(plain),
+            )
+            stats[id] = HomeAlbumStats(
+                score = text(row.opt("score")).toDoubleOrNull()?.takeIf { it > 0.0 },
+                playCount = long(row.opt("playsCounts")),
+                finished = integer(row.opt("isFinished")) == 2 || integer(row.opt("serialState")) == 2,
+            )
+        }
+        val hasMore = albums.isNotEmpty() && when {
+            maxPage > 0 -> page < maxPage
+            total > 0 -> page * pageSize < total
+            else -> albums.size >= pageSize
+        }
+        return CategoryAlbumPage(
+            albums = albums,
+            stats = stats,
+            total = total.coerceAtLeast(albums.size),
             hasMore = hasMore,
         )
     }
@@ -414,10 +531,27 @@ class XmlyExperience(private val client: XmlyClient) {
      * The mobile subscribe paths answer `ret=791` for every request, so the web
      * endpoint is used instead; it reports `ret=200` with a Chinese message and
      * is what the site's own button calls.
+     *
+     * Ximalaya's web subscribe endpoint also auto-follows the album's anchor on
+     * the server side. When subscribing, we check whether the account already
+     * followed that anchor beforehand; if not, we quietly cancel the unwanted
+     * auto-follow afterwards without disturbing existing follows.
      */
-    fun setSubscribed(albumId: String, subscribed: Boolean) {
+    fun setSubscribed(albumId: String, subscribed: Boolean, anchorUid: String? = null) {
         requireAccount()
         val id = xmlyIdentifier(albumId)
+        val myUid = client.context()["uid"]?.takeIf { it.isNotBlank() }
+        val resolvedAnchor = if (subscribed) {
+            anchorUid?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                ?: resolveAlbumAnchorUid(id)
+        } else {
+            null
+        }
+        val wasFollowing: Boolean? = if (subscribed && resolvedAnchor != null && myUid != null && resolvedAnchor != myUid) {
+            runCatching { following(myUid).any { it.uid == resolvedAnchor } }.getOrNull()
+        } else {
+            null
+        }
         val path = if (subscribed) {
             "/revision/subscription/setSubscriptionAlbum"
         } else {
@@ -431,6 +565,42 @@ class XmlyExperience(private val client: XmlyClient) {
             readOnly = false,
         )
         if (!accepted(payload.opt("ret"))) throw invalid
+        if (subscribed && resolvedAnchor != null && wasFollowing == false) {
+            runCatching { cancelFollow(resolvedAnchor) }
+        }
+    }
+
+    /** Unfollows an anchor via the web endpoint. */
+    fun cancelFollow(followingUid: String) {
+        requireAccount()
+        val uid = xmlyIdentifier(followingUid)
+        val payload = client.request(
+            "POST",
+            XmlyClient.WEB,
+            "/revision/follow/cancelFollow",
+            form = mapOf("followingUid" to uid),
+            readOnly = false,
+        )
+        if (!accepted(payload.opt("ret"))) throw invalid
+    }
+
+    private fun resolveAlbumAnchorUid(albumId: String): String? = runCatching {
+        val page = client.album(albumId, page = 1, pageSize = 1)
+        extractUid(page.album.raw)
+            ?: page.tracks.firstOrNull()?.raw?.let(::extractUid)
+    }.getOrNull()
+
+    private fun extractUid(raw: Map<String, Any?>): String? {
+        for (key in listOf("uid", "anchorUid", "albumUid")) {
+            val value = raw[key] ?: continue
+            val digits = when (value) {
+                is Number -> value.toLong().takeIf { it > 0 }?.toString()
+                is String -> value.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) && it != "0" }
+                else -> null
+            }
+            if (digits != null) return digits
+        }
+        return null
     }
 
     /** The web app answers 200; keep 0 working in case the mobile form returns. */

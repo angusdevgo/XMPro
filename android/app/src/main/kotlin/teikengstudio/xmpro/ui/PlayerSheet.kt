@@ -126,6 +126,8 @@ fun PlayerSheet(
     onToggleDanmaku: () -> Unit = {},
     onDownload: (String?) -> Unit = {},
     commentsOpen: Boolean = false,
+    commentsScope: String = "track",
+    commentsHot: Boolean = true,
     comments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
     commentsLoading: Boolean = false,
     commentsError: String? = null,
@@ -135,6 +137,8 @@ fun PlayerSheet(
     onCloseComments: () -> Unit = {},
     onLoadMoreComments: () -> Unit = {},
     onRetryComments: () -> Unit = {},
+    onSelectCommentsScope: (String) -> Unit = {},
+    onSelectCommentsHot: (Boolean) -> Unit = {},
 ) {
     val track = state.playing
     var queueOpen by remember { mutableStateOf(false) }
@@ -871,6 +875,11 @@ fun PlayerSheet(
             onLoadMore = onLoadMoreComments,
             onRetry = onRetryComments,
             onDismiss = onCloseComments,
+            scope = commentsScope,
+            canSwitchScope = !track?.albumKey.isNullOrEmpty(),
+            onSelectScope = onSelectCommentsScope,
+            hot = commentsHot,
+            onSelectHot = onSelectCommentsHot,
         )
     }
 
