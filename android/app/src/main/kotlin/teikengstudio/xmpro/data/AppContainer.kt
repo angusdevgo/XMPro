@@ -556,6 +556,19 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Extra software volume boost steps above system max volume, 0..10. */
+    fun volumeBoost(): Int = (store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optInt("volumeBoost", 0) ?: 0)
+        .coerceIn(0, teikengstudio.xmpro.player.MAX_VOLUME_BOOST)
+
+    fun setVolumeBoost(level: Int) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            playback.put("volumeBoost", level.coerceIn(0, teikengstudio.xmpro.player.MAX_VOLUME_BOOST))
+        }
+    }
+
     /**
      * Skip points as a share of the track, in per-thousand.
      *

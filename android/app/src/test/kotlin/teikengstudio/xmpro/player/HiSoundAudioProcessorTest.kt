@@ -97,4 +97,40 @@ class HiSoundAudioProcessorTest {
             assertTrue(outMono.any { it != 0.toShort() }, "Mono output silent for ${preset.id}")
         }
     }
+
+    @Test
+    fun `volume boost amplifies speech monotonically even with effect preset Off`() {
+        val quietSpeech = stereoSine(1000.0, amplitude = 0.08, frames = 4096)
+        val baseRms = rms(quietSpeech)
+
+        val dsp0 = HiSoundAudioProcessor().apply {
+            updateState(EffectState(EffectPreset.Off, 50, volumeBoost = 0))
+        }
+        val out0 = dsp0.processSamplesForTest(quietSpeech)
+        assertTrue(out0.contentEquals(quietSpeech), "Expected bit-exact passthrough when Off and volumeBoost=0")
+
+        var prevRms = baseRms
+        for (step in listOf(2, 5, 10)) {
+            val dsp = HiSoundAudioProcessor().apply {
+                updateState(EffectState(EffectPreset.Off, 50, volumeBoost = step))
+            }
+            val boosted = dsp.processSamplesForTest(quietSpeech)
+            val boostedRms = rms(boosted)
+            assertTrue(boostedRms > prevRms * 1.15, "Expected volumeBoost=+$step to raise RMS above previous step")
+            prevRms = boostedRms
+        }
+        assertTrue(prevRms > baseRms * 3.5, "Expected volumeBoost=+10 to substantially amplify quiet speech")
+    }
+
+    @Test
+    fun `volume boost +10 limits hot signals cleanly without harsh full-scale wrap or clipping`() {
+        val hotSignal = stereoSine(800.0, amplitude = 0.75, frames = 4096)
+        val dsp = HiSoundAudioProcessor().apply {
+            updateState(EffectState(EffectPreset.Vocal, 70, volumeBoost = MAX_VOLUME_BOOST))
+        }
+        val out = dsp.processSamplesForTest(hotSignal)
+        val maxAbs = out.drop(2048).maxOf { abs(it.toInt()) }
+        assertTrue(maxAbs < 32767, "Expected soft limiter to prevent hard full-scale clipping (got $maxAbs)")
+        assertTrue(rms(out) > rms(hotSignal) * 1.05, "Expected boosted hot signal to remain louder than dry input")
+    }
 }

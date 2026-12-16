@@ -161,6 +161,8 @@ data class UiState(
     val effectPreset: String = "off",
     /** Preset intensity, 0..100. */
     val effectStrength: Int = 50,
+    /** Extra volume boost steps above system max volume, 0..10. */
+    val volumeBoost: Int = 0,
     /** Bitrate the current stream actually resolved to, e.g. m4a_128. */
     val playingQuality: String = "",
     /** About page: mirror choice and the update probe result. */
@@ -313,6 +315,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             speed = normalizeSpeed(container.playSpeed()),
             effectPreset = container.effectPreset(),
             effectStrength = container.effectStrength(),
+            volumeBoost = container.volumeBoost(),
             updateMirror = container.updateMirror(),
             autoCheckUpdate = container.autoCheckUpdate(),
             listeningTabOrder = ListeningTabs.normalize(container.listeningTabOrder()),
@@ -356,6 +359,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         EffectBus.publish(
             EffectPreset.of(container.effectPreset()),
             container.effectStrength(),
+            container.volumeBoost(),
         )
         restoreSession()
         // The service owns the player; mirror its state into the UI model.
@@ -2005,6 +2009,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update { it.copy(effectStrength = value) }
     }
 
+    /** Adjusts extra software volume boost (0..10 steps above system max). */
+    fun setVolumeBoost(level: Int) {
+        val value = level.coerceIn(0, teikengstudio.xmpro.player.MAX_VOLUME_BOOST)
+        container.setVolumeBoost(value)
+        EffectBus.publishVolumeBoost(value)
+        _state.update { it.copy(volumeBoost = value) }
+    }
+
     /**
      * Writes the current progress before the app leaves the foreground.
      *
@@ -2740,6 +2752,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     seedColor = container.seedColor(),
                     quality = container.playbackQuality(),
                     playVolume = container.playVolume(),
+                    effectPreset = container.effectPreset(),
+                    effectStrength = container.effectStrength(),
+                    volumeBoost = container.volumeBoost(),
             updateMirror = container.updateMirror(),
                     skipTrimEnabled = container.skipTrimEnabled(),
                     skipTrimMode = container.skipTrimMode(),

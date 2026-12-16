@@ -29,6 +29,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
 
     private var appliedPreset: EffectPreset = EffectPreset.Off
     private var appliedStrength: Int = -1
+    private var appliedVolumeBoost: Int = -1
     private var sampleRate: Int = 44100
     private var channelCount: Int = 2
 
@@ -61,11 +62,14 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     private var revLp2 = 0f
     private var revLp3 = 0f
 
-    // Real-time RMS envelope follower (Loudness) & fast noise-gate envelope (Denoise).
+    // Real-time RMS envelope follower (Loudness), fast noise-gate envelope (Denoise),
+    // and peak limiter envelope for extra volume boost (+1..+10).
     private var rmsSq = 0.01f
     private var currentGain = 1f
     private var gateEnv = 0.05f
     private var gateGain = 1f
+    private var boostPeakEnv = 0.85f
+    private var boostGain = 1f
 
     // Binaural 10Hz alpha wave oscillators (200Hz L / 210Hz R).
     private var alphaPhaseL = 0.0
@@ -124,14 +128,18 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(remaining)
         out.order(ByteOrder.LITTLE_ENDIAN)
 
-        if (state.preset == EffectPreset.Off || state.strength <= 0) {
+        val effectActive = state.preset != EffectPreset.Off && state.strength > 0
+        val boostLevel = state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
+        if (!effectActive && boostLevel <= 0) {
             out.put(inputBuffer)
             out.flip()
             return
         }
 
-        if (state.preset != appliedPreset || state.strength != appliedStrength) {
-            configurePreset(state.preset, state.strength)
+        val effectivePreset = if (effectActive) state.preset else EffectPreset.Off
+        val effectiveStrength = if (effectActive) state.strength else 0
+        if (effectivePreset != appliedPreset || effectiveStrength != appliedStrength || boostLevel != appliedVolumeBoost) {
+            configurePreset(effectivePreset, effectiveStrength, boostLevel)
         }
 
         val inOrder = inputBuffer.order()
@@ -147,7 +155,16 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         channelCount = channels
         allocateDelayLines(sampleRate)
         val state = desiredState
-        configurePreset(state.preset, state.strength)
+        val effectActive = state.preset != EffectPreset.Off && state.strength > 0
+        val boostLevel = state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
+        if (!effectActive && boostLevel <= 0) {
+            return samples.copyOf()
+        }
+        configurePreset(
+            if (effectActive) state.preset else EffectPreset.Off,
+            if (effectActive) state.strength else 0,
+            boostLevel,
+        )
         val inBuf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         for (s in samples) inBuf.putShort(s)
         inBuf.flip()
@@ -182,7 +199,8 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         val useLoudness = loudnessAmount > 0.001f
         val useAlpha = alphaWaveMix > 0.0001f
         val useTexture = vinylCrackle > 0.0001f || tapeHiss > 0.0001f || cafeNoise > 0.0001f
-        val gain = makeupGain
+        val gain = makeupGain * boostGain
+        val useBoostLimiter = boostGain > 1.001f
         val hLen = haasBuf.size
         val r0Len = revLen0
         val r1Len = revLen1
@@ -360,10 +378,22 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 }
             }
 
-            // 10. Makeup gain + smooth soft-clip limiter
-            left = softLimit(left * gain)
+            // 10. Makeup gain + volume boost adaptive peak limiter + smooth soft-clip limiter
+            var outL = left * gain
+            var outR = right * gain
+            if (useBoostLimiter) {
+                val peak = max(abs(outL), abs(outR))
+                val envAlpha = if (peak > boostPeakEnv) 0.35f else 0.0025f
+                boostPeakEnv += envAlpha * (peak - boostPeakEnv)
+                if (boostPeakEnv > 0.86f) {
+                    val limitGain = (0.86f + 0.08f * tanh(((boostPeakEnv - 0.86f) * 2.5f).toDouble()).toFloat()) / boostPeakEnv
+                    outL *= limitGain
+                    outR *= limitGain
+                }
+            }
+            left = softLimit(outL)
             if (channelCount == 2) {
-                right = softLimit(right * gain)
+                right = softLimit(outR)
                 output.putShort((left * scaleOut).toInt().coerceIn(-32768, 32767).toShort())
                 output.putShort((right * scaleOut).toInt().coerceIn(-32768, 32767).toShort())
             } else {
@@ -380,10 +410,17 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         return if (x >= 0f) compressed else -compressed
     }
 
-    private fun configurePreset(preset: EffectPreset, strength: Int) {
+    private fun configurePreset(preset: EffectPreset, strength: Int, volumeBoost: Int = 0) {
         val prevPreset = appliedPreset
         appliedPreset = preset
         appliedStrength = strength
+        appliedVolumeBoost = volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
+        // +1.4 dB per step (up to +14 dB / ~5.0x linear gain at +10).
+        boostGain = if (appliedVolumeBoost > 0) {
+            10.0.pow((appliedVolumeBoost * 1.4) / 20.0).toFloat()
+        } else {
+            1f
+        }
         val level = (strength.coerceIn(0, 100) / 100f)
         val fs = sampleRate.toDouble()
 
@@ -686,6 +723,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         currentGain = 1f
         gateEnv = 0.05f
         gateGain = 1f
+        boostPeakEnv = 0.85f
         brownState = 0f
     }
 

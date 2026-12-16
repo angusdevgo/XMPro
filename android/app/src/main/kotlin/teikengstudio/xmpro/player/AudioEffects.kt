@@ -39,8 +39,15 @@ enum class EffectPreset(val id: String, val label: String, val subtitle: String)
     }
 }
 
-/** One effect setting pair, shared between the settings screen and the service. */
-data class EffectState(val preset: EffectPreset = EffectPreset.Off, val strength: Int = 50)
+/** Maximum extra volume boost steps above system max volume (0 = off, 1..10 = +1..+10). */
+const val MAX_VOLUME_BOOST = 10
+
+/** One effect + volume boost setting tuple, shared between the UI and the service. */
+data class EffectState(
+    val preset: EffectPreset = EffectPreset.Off,
+    val strength: Int = 50,
+    val volumeBoost: Int = 0,
+)
 
 /**
  * Settings bridge between the UI and the software DSP processor in [PlaybackService].
@@ -52,11 +59,24 @@ object EffectBus {
     /** Shared PCM DSP processor wired into Media3's AudioSink. */
     val dsp: HiSoundAudioProcessor = HiSoundAudioProcessor()
 
-    fun publish(preset: EffectPreset, strength: Int) {
-        val next = EffectState(preset, strength.coerceIn(0, 100))
+    fun publish(
+        preset: EffectPreset,
+        strength: Int,
+        volumeBoost: Int = _state.value.volumeBoost,
+    ) {
+        val next = EffectState(
+            preset = preset,
+            strength = strength.coerceIn(0, 100),
+            volumeBoost = volumeBoost.coerceIn(0, MAX_VOLUME_BOOST),
+        )
         _state.value = next
         dsp.updateState(next)
         SmartSkip.setForceSilenceSkip(preset == EffectPreset.FastPace && next.strength > 0)
+    }
+
+    fun publishVolumeBoost(volumeBoost: Int) {
+        val cur = _state.value
+        publish(cur.preset, cur.strength, volumeBoost)
     }
 }
 
@@ -70,7 +90,7 @@ class AudioEffects {
     }
 
     fun release() {
-        EffectBus.dsp.updateState(EffectState(EffectPreset.Off, 0))
+        EffectBus.dsp.updateState(EffectState(EffectPreset.Off, 0, 0))
         SmartSkip.setForceSilenceSkip(false)
     }
 }

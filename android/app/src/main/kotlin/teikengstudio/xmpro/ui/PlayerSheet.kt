@@ -113,6 +113,7 @@ fun PlayerSheet(
     onSpeedChange: (Float) -> Unit,
     onEffect: (String) -> Unit = {},
     onEffectStrength: (Int) -> Unit = {},
+    onVolumeBoost: (Int) -> Unit = {},
     onFavorite: () -> Unit,
     onBookmark: () -> Unit,
     isFavorite: Boolean,
@@ -159,6 +160,8 @@ fun PlayerSheet(
     val savedState = state.downloads.firstOrNull { it.id == track?.id }
     val effectPreset = teikengstudio.xmpro.player.EffectPreset.of(state.effectPreset)
     val effectActive = effectPreset != teikengstudio.xmpro.player.EffectPreset.Off
+    val boostActive = state.volumeBoost > 0
+    val audioPillActive = effectActive || boostActive
     val qualityLabel = formatQuality(state.playingQuality).ifEmpty { state.playingQuality }
     val surface = MaterialTheme.colorScheme.surface
     val ambientGlow = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
@@ -227,12 +230,12 @@ fun PlayerSheet(
                             Surface(
                                 onClick = { effectOpen = true },
                                 shape = CircleShape,
-                                color = if (effectActive) {
+                                color = if (audioPillActive) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
                                 },
-                                contentColor = if (effectActive) {
+                                contentColor = if (audioPillActive) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -247,20 +250,25 @@ fun PlayerSheet(
                                         Icons.Filled.GraphicEq,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp),
-                                        tint = if (effectActive) {
+                                        tint = if (audioPillActive) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     )
-                                    val effectText = if (effectActive) effectPreset.label else "音效"
+                                    val effectText = when {
+                                        effectActive && boostActive -> "${effectPreset.label} · +${state.volumeBoost}"
+                                        effectActive -> effectPreset.label
+                                        boostActive -> "增强 +${state.volumeBoost}"
+                                        else -> "音效"
+                                    }
                                     val badgeText = listOf(qualityLabel, effectText)
                                         .filter { it.isNotEmpty() }
                                         .joinToString(" · ")
                                     Text(
                                         badgeText,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (effectActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontWeight = if (audioPillActive) FontWeight.SemiBold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -859,8 +867,10 @@ fun PlayerSheet(
         EffectSheet(
             preset = state.effectPreset,
             strength = state.effectStrength,
+            volumeBoost = state.volumeBoost,
             onPreset = onEffect,
             onStrength = onEffectStrength,
+            onVolumeBoost = onVolumeBoost,
             onDismiss = { effectOpen = false },
         )
     }

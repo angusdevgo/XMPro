@@ -262,6 +262,7 @@ fun SettingsScreen(
     onQuality: (String) -> Unit,
     onEffect: (String) -> Unit = {},
     onEffectStrength: (Int) -> Unit = {},
+    onVolumeBoost: (Int) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit,
     onDanmakuEnabled: (Boolean) -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -521,6 +522,56 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
+                                GroupDivider()
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                "声音增强",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                if (state.volumeBoost == 0) {
+                                                    "系统最大音量下可再增强 ${teikengstudio.xmpro.player.MAX_VOLUME_BOOST} 档"
+                                                } else {
+                                                    "已额外增强 +${state.volumeBoost} 档 · 自动防破音"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 2.dp),
+                                            )
+                                        }
+                                        Text(
+                                            if (state.volumeBoost > 0) "+${state.volumeBoost} 档" else "关闭",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = if (state.volumeBoost > 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Slider(
+                                        value = state.volumeBoost.toFloat(),
+                                        onValueChange = {
+                                            onVolumeBoost(
+                                                it.roundToInt().coerceIn(0, teikengstudio.xmpro.player.MAX_VOLUME_BOOST),
+                                            )
+                                        },
+                                        valueRange = 0f..teikengstudio.xmpro.player.MAX_VOLUME_BOOST.toFloat(),
+                                        steps = teikengstudio.xmpro.player.MAX_VOLUME_BOOST - 1,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                             SettingsGroup {
                                 SettingSwitchRow(
@@ -698,8 +749,10 @@ fun SettingsScreen(
         EffectSheet(
             preset = state.effectPreset,
             strength = state.effectStrength,
+            volumeBoost = state.volumeBoost,
             onPreset = onEffect,
             onStrength = onEffectStrength,
+            onVolumeBoost = onVolumeBoost,
             onDismiss = { showEffectSheet = false },
         )
     }
