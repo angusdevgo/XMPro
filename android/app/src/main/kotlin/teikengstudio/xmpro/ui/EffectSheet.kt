@@ -55,14 +55,13 @@ fun EffectSheet(
     val current = EffectPreset.of(preset)
     val boost = volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
     val selectable = EffectPreset.entries.filter { it != EffectPreset.Off }
-    ModalBottomSheet(
+    FloatingModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
+                .fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier

@@ -93,84 +93,104 @@ fun AlbumScreen(
         .toSet()
     val window = state.albumTracks()
 
-    Column(
+    val heroCover = album?.coverUrl ?: page?.tracks?.firstOrNull()?.coverUrl
+
+    Box(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        Row(
-            Modifier
+        ArtworkBackdrop(
+            coverUrl = heroCover,
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-            }
-            Text(
-                album?.title ?: "专辑详情",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (album != null) {
-                TextButton(
-                    onClick = { onOpenComments(album.id) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.ChatBubbleOutline,
-                        contentDescription = "全书评论",
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("书评", style = MaterialTheme.typography.labelLarge)
+                .height(310.dp),
+            topAlpha = 0.56f,
+            midAlpha = 0.86f,
+        )
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlassIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    album?.title ?: "专辑详情",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (album != null) {
+                    Row(
+                        modifier = Modifier
+                            .glassDock(radius = 20.dp, frosted = true, elevation = 4.dp)
+                            .clickable { onOpenComments(album.id) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.ChatBubbleOutline,
+                            contentDescription = "全书评论",
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "书评",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
-        }
 
-        if (state.albumLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
-        }
-        state.albumError?.let {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            if (state.albumLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(2.dp)
+                        .clip(CircleShape),
                 )
             }
-        }
+            state.albumError?.let {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
 
-        if (page != null && album != null) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
-            ) {
-                item(key = "album-hero") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
+            if (page != null && album != null) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
+                ) {
+                    item(key = "album-hero") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                        ) {
                             Row(verticalAlignment = Alignment.Top) {
                                 Cover(
                                     url = album.coverUrl ?: page.tracks.firstOrNull()?.coverUrl,
@@ -313,7 +333,6 @@ fun AlbumScreen(
                             }
                         }
                     }
-                }
 
                 item(key = "episodes-header") {
                     Row(
@@ -505,7 +524,7 @@ fun AlbumScreen(
 
             if (rangeSheet) {
                 val total = page.total.coerceAtLeast(page.tracks.size)
-                ModalBottomSheet(
+                FloatingModalSheet(
                     onDismissRequest = { rangeSheet = false },
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 ) {
@@ -532,6 +551,7 @@ fun AlbumScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("选择专辑查看内容", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
     }
 }

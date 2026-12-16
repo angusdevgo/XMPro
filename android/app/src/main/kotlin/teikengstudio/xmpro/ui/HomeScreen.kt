@@ -163,15 +163,11 @@ fun HomeScreen(
 
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
-    val topGlow = Brush.verticalGradient(
-        0f to scheme.primaryContainer.copy(alpha = if (isDark) 0.14f else 0.22f),
-        0.34f to Color.Transparent,
-    )
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(topGlow),
+            .background(scheme.background),
     ) {
         AnimatedVisibility(
             visible = barsVisible || showingSearch,
@@ -480,14 +476,15 @@ fun HomeScreen(
                             onOpenAll = { pickingCategory = true },
                         )
                     }
-                    items(
-                        state.categoryAlbums,
-                        key = { album -> "cat-${album.id}" },
-                    ) { album ->
-                        CompactAlbumRow(
-                            album = album,
-                            stats = state.categoryAlbumStats[album.id],
-                            onClick = { onOpenAlbum(album.id) },
+                    val categoryRows = state.categoryAlbums.chunked(3)
+                    itemsIndexed(
+                        categoryRows,
+                        key = { rowIndex, row -> "cat-row-$rowIndex-${row.first().id}" },
+                    ) { _, row ->
+                        CleanAlbumGridRow(
+                            albums = row,
+                            statsMap = state.categoryAlbumStats,
+                            onOpenAlbum = onOpenAlbum,
                         )
                     }
                     if (state.categoryHasMore) {
@@ -543,14 +540,15 @@ fun HomeScreen(
                         )
                     }
                     if (state.novelSubcategory != null) {
-                        items(
-                            state.novelAlbums,
-                            key = { album -> "novel-${album.id}" },
-                        ) { album ->
-                            CompactAlbumRow(
-                                album = album,
-                                stats = state.novelAlbumStats[album.id],
-                                onClick = { onOpenAlbum(album.id) },
+                        val novelRows = state.novelAlbums.chunked(3)
+                        itemsIndexed(
+                            novelRows,
+                            key = { rowIndex, row -> "novel-row-$rowIndex-${row.first().id}" },
+                        ) { _, row ->
+                            CleanAlbumGridRow(
+                                albums = row,
+                                statsMap = state.novelAlbumStats,
+                                onOpenAlbum = onOpenAlbum,
                             )
                         }
                         if (state.novelHasMore) {
@@ -960,30 +958,130 @@ private fun SectionBlock(section: HomeSection, onOpenAlbum: (String) -> Unit) {
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = when {
-                maxWidth >= 840.dp -> 3
-                maxWidth >= 560.dp -> 2
-                else -> 1
+        if (section.isRanking) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                section.albums.forEachIndexed { index, album ->
+                    CompactAlbumRow(
+                        album = album,
+                        stats = section.stats[album.id],
+                        rank = index + 1,
+                        onClick = { onOpenAlbum(album.id) },
+                    )
+                }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                for (row in section.albums.chunked(columns)) {
-                    Row(Modifier.fillMaxWidth()) {
-                        for (album in row) {
-                            val index = section.albums.indexOf(album)
-                            AlbumCard(
-                                album = album,
-                                stats = section.stats[album.id],
-                                rank = if (section.isRanking) index + 1 else null,
-                                modifier = Modifier.weight(1f).padding(4.dp),
-                                onClick = { onOpenAlbum(album.id) },
-                            )
-                        }
-                        repeat(columns - row.size) { Box(Modifier.weight(1f).padding(4.dp)) }
-                    }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                for (row in section.albums.chunked(3)) {
+                    CleanAlbumGridRow(
+                        albums = row,
+                        statsMap = section.stats,
+                        onOpenAlbum = onOpenAlbum,
+                    )
                 }
             }
         }
+    }
+}
+
+/** Borderless 3-column album grid row modeled after clean high-density editorial shelves. */
+@Composable
+private fun CleanAlbumGridRow(
+    albums: List<Album>,
+    statsMap: Map<String, HomeAlbumStats>,
+    onOpenAlbum: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        for (album in albums) {
+            CleanAlbumTile(
+                album = album,
+                stats = statsMap[album.id],
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenAlbum(album.id) },
+            )
+        }
+        repeat(3 - albums.size) {
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun CleanAlbumTile(
+    album: Album,
+    stats: HomeAlbumStats?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (album.coverUrl != null) {
+                AsyncImage(
+                    model = album.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+            stats?.playCount?.let { plays ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "▶ ${count(plays)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = album.artist.ifEmpty { if (album.total > 0) "${album.total} 集" else " " },
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            minLines = 1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1516,168 +1614,86 @@ private fun CompactAlbumRow(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
-    val cardShape = RoundedCornerShape(20.dp)
-    val fillBrush = if (isDark) {
-        Brush.verticalGradient(
-            listOf(
-                scheme.surfaceContainerHigh.copy(alpha = 0.52f),
-                scheme.surfaceContainerLow.copy(alpha = 0.40f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.80f),
-                scheme.surfaceContainerLow.copy(alpha = 0.68f),
-            ),
-        )
-    }
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.16f),
-                scheme.outlineVariant.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.04f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.96f),
-                scheme.outlineVariant.copy(alpha = 0.28f),
-            ),
-        )
-    }
-
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .then(
-                if (!isDark) {
-                    Modifier.shadow(
-                        elevation = 6.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black.copy(alpha = 0.06f),
-                        spotColor = Color.Black.copy(alpha = 0.08f),
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(cardShape)
-            .background(fillBrush)
-            .border(0.8.dp, rimBrush, cardShape)
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(78.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (album.coverUrl != null) {
-                    AsyncImage(
-                        model = album.coverUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-                if (rank != null) {
-                    val badgeBg = when (rank) {
-                        1 -> Color(0xFFD99B26)
-                        2 -> Color(0xFF8A95A5)
-                        3 -> Color(0xFFB87344)
-                        else -> Color.Black.copy(alpha = 0.62f)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(bottomEnd = 10.dp))
-                            .background(badgeBg)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = rank.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    }
-                }
+        if (rank != null) {
+            val rankColor = when (rank) {
+                1 -> Color(0xFFD47B14)
+                2, 3 -> scheme.primary
+                else -> scheme.onSurfaceVariant
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center,
-            ) {
+            Text(
+                text = rank.toString(),
+                modifier = Modifier.width(24.dp),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = rankColor,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (album.coverUrl != null) {
+                AsyncImage(
+                    model = album.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = album.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val sub = buildList {
+                album.artist.takeIf { it.isNotEmpty() }?.let { add(it) }
+                album.total.takeIf { it > 0 }?.let { add("${it}集") }
+                if (stats?.finished == true) add("完结")
+            }.joinToString(" · ")
+            if (sub.isNotEmpty()) {
                 Text(
-                    text = album.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
-                    maxLines = 2,
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val desc = album.intro.trim()
-                if (desc.isNotEmpty()) {
-                    Text(
-                        text = desc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.84f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val meta = buildList {
-                        album.artist.takeIf { it.isNotEmpty() }?.let { add(it) }
-                        stats?.playCount?.takeIf { it > 0 }?.let { add("${count(it)}播放") }
-                        album.total.takeIf { it > 0 }?.let { add("${it}集") }
-                    }.joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant.copy(alpha = 0.74f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    if (stats?.finished == true) {
-                        Text(
-                            text = "完结",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onPrimaryContainer,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(scheme.primaryContainer.copy(alpha = 0.65f))
-                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                        )
-                    }
-                }
             }
+        }
+        stats?.playCount?.takeIf { it > 0 }?.let { plays ->
+            Text(
+                text = count(plays),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }

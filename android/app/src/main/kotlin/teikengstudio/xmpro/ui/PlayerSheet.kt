@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DownloadDone
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
@@ -98,7 +98,10 @@ import teikengstudio.xmpro.ui.theme.ThemedContent
  * Full-screen "now playing" page: artwork, transport controls, speed, sleep
  * timer and the play queue.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+)
 @Composable
 fun PlayerSheet(
     state: UiState,
@@ -193,14 +196,25 @@ fun PlayerSheet(
     Box(
         Modifier
             .fillMaxSize()
-            .then(backgroundModifier)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(surface),
     ) {
+        ArtworkBackdrop(
+            coverUrl = track?.coverUrl,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(420.dp),
+            topAlpha = 0.56f,
+            midAlpha = 0.86f,
+        )
         ThemedContent {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
                 val viewportHeight = maxHeight
-                val coverSize = minOf(maxHeight - 432.dp, maxWidth - 72.dp).coerceIn(168.dp, 288.dp)
+                val coverSize = minOf(maxHeight - 432.dp, maxWidth - 72.dp).coerceIn(176.dp, 296.dp)
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -209,70 +223,62 @@ fun PlayerSheet(
                         .padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // 1. Top bar: dismiss, audio quality/effect pill, offline download.
+                    // 1. Top bar: circular glass dismiss, frosted quality/effect pill, circular glass download.
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
+                            .padding(top = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "收起",
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
+                        GlassIconButton(
+                            icon = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "收起",
+                            onClick = onDismiss,
+                            iconSize = 24.dp,
+                        )
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Surface(
-                                onClick = { effectOpen = true },
-                                shape = CircleShape,
-                                color = if (audioPillActive) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
-                                },
-                                contentColor = if (audioPillActive) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                            Row(
+                                modifier = Modifier
+                                    .glassDock(radius = 20.dp, frosted = true, elevation = 5.dp)
+                                    .clickable { effectOpen = true }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Filled.GraphicEq,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = if (audioPillActive) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    val effectText = when {
-                                        effectActive && boostActive -> "${effectPreset.label} · +${state.volumeBoost}"
-                                        effectActive -> effectPreset.label
-                                        boostActive -> "增强 +${state.volumeBoost}"
-                                        else -> "音效"
-                                    }
-                                    val badgeText = listOf(qualityLabel, effectText)
-                                        .filter { it.isNotEmpty() }
-                                        .joinToString(" · ")
-                                    Text(
-                                        badgeText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (audioPillActive) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                Icon(
+                                    Icons.Filled.GraphicEq,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (audioPillActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                val effectText = when {
+                                    effectActive && boostActive -> "${effectPreset.label} · +${state.volumeBoost}"
+                                    effectActive -> effectPreset.label
+                                    boostActive -> "增强 +${state.volumeBoost}"
+                                    else -> "音效"
                                 }
+                                val badgeText = listOf(qualityLabel, effectText)
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" · ")
+                                Text(
+                                    badgeText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (audioPillActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (audioPillActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         val downloadDone = savedState?.state == teikengstudio.xmpro.download.DownloadState.DONE
@@ -284,27 +290,24 @@ fun PlayerSheet(
                             teikengstudio.xmpro.download.DownloadState.PAUSED -> "继续下载"
                             else -> "下载中"
                         }
-                        IconButton(
+                        GlassIconButton(
+                            icon = when (savedState?.state) {
+                                null -> Icons.Filled.FileDownload
+                                teikengstudio.xmpro.download.DownloadState.DONE -> Icons.Filled.DownloadDone
+                                teikengstudio.xmpro.download.DownloadState.FAILED -> Icons.Filled.Refresh
+                                else -> Icons.Filled.FileDownload
+                            },
+                            contentDescription = downloadLabel,
                             onClick = { if (savedState == null) downloadOpen = true else onDownload(null) },
                             enabled = track != null && !downloadDone,
-                        ) {
-                            Icon(
-                                imageVector = when (savedState?.state) {
-                                    null -> Icons.Filled.FileDownload
-                                    teikengstudio.xmpro.download.DownloadState.DONE -> Icons.Filled.DownloadDone
-                                    teikengstudio.xmpro.download.DownloadState.FAILED -> Icons.Filled.Refresh
-                                    else -> Icons.Filled.FileDownload
-                                },
-                                contentDescription = downloadLabel,
-                                tint = when {
-                                    track == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                    downloadFailed -> MaterialTheme.colorScheme.error
-                                    downloadDone -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                                    savedState != null -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                            tint = when {
+                                track == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                downloadFailed -> MaterialTheme.colorScheme.error
+                                downloadDone -> MaterialTheme.colorScheme.primary
+                                savedState != null -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
                     }
 
                     // 2. Hero artwork: responsive size, unified 24dp corners, gentle play/pause scale.
@@ -412,6 +415,82 @@ fun PlayerSheet(
                             }
                         }
 
+                        // Minimalist 4-icon quiet action strip above the seek bar.
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { trimOpen = true },
+                                enabled = track != null,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    if (state.skipTrimEnabled) Icons.Filled.TaskAlt else Icons.Filled.SkipNext,
+                                    contentDescription = "跳过头尾",
+                                    tint = if (state.skipTrimEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        enabled = track != null,
+                                        onClick = onToggleDanmaku,
+                                        onLongClick = onOpenComments,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.ChatBubbleOutline,
+                                    contentDescription = "弹幕",
+                                    tint = if (state.danmakuEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { effectOpen = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.GraphicEq,
+                                    contentDescription = "音效与声音增强",
+                                    tint = if (audioPillActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = onBookmark,
+                                enabled = track != null,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.BookmarkBorder,
+                                    contentDescription = "书签",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+
                         // Playback progress slider + tabular timestamps.
                         val total = state.durationMs.coerceAtLeast(0)
                         val livePosition by positionMs.collectAsState()
@@ -431,7 +510,7 @@ fun PlayerSheet(
                             enabled = total > 0,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp),
+                                .padding(top = 2.dp),
                         )
                         Row(
                             Modifier
@@ -456,19 +535,11 @@ fun PlayerSheet(
                             )
                         }
 
-                        // Primary transport controls with M3 expressive play/pause corner morph.
-                        val playCorner by animateDpAsState(
-                            targetValue = if (state.isPlaying) 18.dp else 29.dp,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            label = "playCorner",
-                        )
+                        // Primary transport controls with clean circular play button.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp),
+                                .padding(top = 12.dp, bottom = 18.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -496,13 +567,13 @@ fun PlayerSheet(
                             }
                             FilledIconButton(
                                 onClick = onToggle,
-                                modifier = Modifier.size(58.dp),
-                                shape = RoundedCornerShape(playCorner),
+                                modifier = Modifier.size(62.dp),
+                                shape = CircleShape,
                             ) {
                                 Icon(
                                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (state.isPlaying) "暂停" else "播放",
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(30.dp),
                                 )
                             }
                             IconButton(
@@ -529,154 +600,32 @@ fun PlayerSheet(
                             }
                         }
 
-                        // Unified 5-slot secondary toolbar: aligned M3 active pills and labels.
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PlayerToolAction(
-                                label = "倍速",
-                                active = state.speed != 1f,
+                        // Bottom floating Liquid Glass tool island: Queue · Speed · Sleep timer.
+                        val timerActive = state.sleepAtMillis != null || state.sleepAtTrackEnd
+                        val speedActive = state.speed != 1f
+                        PlayerGlassDock {
+                            PlayerDockSlot(
+                                label = "播放列表",
+                                icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                active = false,
+                                onClick = { queueOpen = true },
+                            )
+                            PlayerDockSlot(
+                                label = speedChipLabel(state.speed),
+                                icon = null,
+                                active = speedActive,
                                 onClick = { speedOpen = true },
-                                modifier = Modifier.weight(1f),
-                            ) { contentColor ->
-                                Text(
-                                    speedChipLabel(state.speed),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = contentColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                            val timerActive = state.sleepAtMillis != null || state.sleepAtTrackEnd
-                            PlayerToolAction(
+                            )
+                            PlayerDockSlot(
                                 label = when {
                                     state.sleepAtTrackEnd -> "播完停"
                                     state.sleepAtMillis != null -> "已定时"
-                                    else -> "定时"
+                                    else -> "定时关闭"
                                 },
+                                icon = Icons.Filled.Timer,
                                 active = timerActive,
                                 onClick = { timerOpen = true },
-                                modifier = Modifier.weight(1f),
-                            ) { contentColor ->
-                                Icon(
-                                    Icons.Filled.Timer,
-                                    contentDescription = "定时关闭",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            // Tap opens the trim sheet; long press quick-toggles skip trim.
-                            PlayerToolAction(
-                                label = "跳过头尾",
-                                active = state.skipTrimEnabled,
-                                enabled = track != null,
-                                onClick = { trimOpen = true },
-                                onLongClick = {
-                                    onSkipTrim(
-                                        !state.skipTrimEnabled,
-                                        state.introSkipSeconds,
-                                        state.outroSkipSeconds,
-                                        state.skipTrimMode,
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) { contentColor ->
-                                Icon(
-                                    if (state.skipTrimEnabled) {
-                                        Icons.Filled.TaskAlt
-                                    } else {
-                                        Icons.Filled.SkipNext
-                                    },
-                                    contentDescription = "跳过头尾",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            // Tap toggles cover danmaku; long press opens the full comments sheet.
-                            PlayerToolAction(
-                                label = "弹幕",
-                                active = state.danmakuEnabled,
-                                enabled = track != null,
-                                onClick = onToggleDanmaku,
-                                onLongClick = onOpenComments,
-                                modifier = Modifier.weight(1f),
-                            ) { contentColor ->
-                                Icon(
-                                    Icons.Filled.ChatBubbleOutline,
-                                    contentDescription = "弹幕",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            PlayerToolAction(
-                                label = "书签",
-                                active = false,
-                                enabled = track != null,
-                                onClick = onBookmark,
-                                modifier = Modifier.weight(1f),
-                            ) { contentColor ->
-                                Icon(
-                                    Icons.Filled.BookmarkBorder,
-                                    contentDescription = "书签",
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
-                        // Queue entry bar anchored at the bottom.
-                        Spacer(Modifier.height(12.dp))
-                        val queueSummary = when {
-                            state.queue.isEmpty() -> "暂无剧集"
-                            activeQueueIndex in state.queue.indices -> "第 ${activeQueueIndex + 1} / ${state.queue.size} 集"
-                            else -> "共 ${state.queue.size} 集"
-                        }
-                        Surface(
-                            onClick = { queueOpen = true },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                                    shape = RoundedCornerShape(18.dp),
-                                ),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Filled.PlaylistPlay,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    "待播列表",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    queueSummary,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.width(2.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            )
                         }
                         Spacer(Modifier.height(14.dp))
                     }
@@ -700,7 +649,7 @@ fun PlayerSheet(
             }?.takeIf { it >= 0 } ?: 0
             queueListState.scrollToItem((target - 1).coerceAtLeast(0))
         }
-        ModalBottomSheet(onDismissRequest = { queueOpen = false }, sheetState = sheetState) {
+        FloatingModalSheet(onDismissRequest = { queueOpen = false }, sheetState = sheetState) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -829,7 +778,7 @@ fun PlayerSheet(
     }
 
     if (trimOpen) {
-        ModalBottomSheet(
+        FloatingModalSheet(
             onDismissRequest = { trimOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
@@ -1398,6 +1347,47 @@ private fun TrimSlider(
             onValueChange = { onChange(it.roundToInt()) },
             valueRange = 0f..teikengstudio.xmpro.data.MAX_SKIP_SECONDS.toFloat(),
             enabled = enabled,
+        )
+    }
+}
+
+/** Equal-weight slot inside [PlayerGlassDock] with subtle pill highlight when active. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.PlayerDockSlot(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .weight(1f)
+            .height(42.dp)
+            .clip(CircleShape)
+            .background(if (active) scheme.primaryContainer.copy(alpha = 0.85f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val fg = if (active) scheme.onPrimaryContainer else scheme.onSurface
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

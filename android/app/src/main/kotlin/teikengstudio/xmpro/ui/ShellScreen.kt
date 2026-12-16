@@ -477,10 +477,12 @@ fun ShellScreen(
                 onToggle = viewModel::togglePlayback,
                 onStop = viewModel::stopPlayback,
                 onOpenPlayer = { if (state.playingTitle != null) playerOpen = true },
+                onNext = viewModel::next,
+                onPrevious = viewModel::previous,
             )
             FloatingBottomBar(
                 items = navItems,
-                topPadding = if (playerVisible && !playerOpen) 2.dp else 12.dp,
+                topPadding = if (playerVisible && !playerOpen) 8.dp else 10.dp,
                 selectedIndex = selectedIndex,
                 onItemSelected = { index ->
                     if (Destination.entries[index] != Destination.Home) viewModel.closeAlbum()

@@ -2,10 +2,12 @@ package teikengstudio.xmpro.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -16,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 /** Mirrors AppAppearance.defaultSeedColor from the previous Flutter theme. */
 val DefaultSeedColor = Color(0xFFE57373)
@@ -56,46 +59,50 @@ fun seededScheme(seed: Color, dark: Boolean): ColorScheme {
             tertiary = tone(0.76f, chroma = 0.25f),
             tertiaryContainer = tone(0.34f, chroma = 0.25f),
             onTertiaryContainer = tone(0.90f, chroma = 0.25f),
-            background = tone(0.09f, chroma = 0.10f),
-            onBackground = tone(0.90f, chroma = 0.08f),
-            surface = tone(0.09f, chroma = 0.10f),
-            onSurface = tone(0.90f, chroma = 0.08f),
-            surfaceVariant = tone(0.30f, chroma = 0.14f),
-            onSurfaceVariant = tone(0.80f, chroma = 0.10f),
-            surfaceContainerLowest = tone(0.06f, chroma = 0.10f),
-            surfaceContainerLow = tone(0.12f, chroma = 0.11f),
-            surfaceContainer = tone(0.14f, chroma = 0.11f),
-            surfaceContainerHigh = tone(0.18f, chroma = 0.12f),
-            surfaceContainerHighest = tone(0.22f, chroma = 0.12f),
-            outline = tone(0.62f, chroma = 0.10f),
-            outlineVariant = tone(0.30f, chroma = 0.12f),
+            background = Color(0xFF111312),
+            onBackground = Color(0xFFE1E3E0),
+            surface = Color(0xFF111312),
+            onSurface = Color(0xFFE1E3E0),
+            surfaceVariant = Color(0xFF2A2D2B),
+            onSurfaceVariant = Color(0xFFC1C7C3),
+            surfaceBright = Color(0xFF373938),
+            surfaceDim = Color(0xFF111312),
+            surfaceContainerLowest = Color(0xFF0C0E0D),
+            surfaceContainerLow = Color(0xFF191B1A),
+            surfaceContainer = Color(0xFF1D1F1E),
+            surfaceContainerHigh = Color(0xFF282A29),
+            surfaceContainerHighest = Color(0xFF323433),
+            outline = Color(0xFF8B918D),
+            outlineVariant = Color(0xFF3A3E3C),
         )
     } else {
         lightColorScheme(
             primary = tone(0.42f, chroma = (s * 0.85f).coerceIn(0.3f, 0.7f)),
             onPrimary = Color.White,
-            primaryContainer = tone(0.88f, chroma = (s * 0.55f).coerceIn(0.2f, 0.5f)),
-            onPrimaryContainer = tone(0.24f, chroma = 0.45f),
+            primaryContainer = tone(0.90f, chroma = (s * 0.50f).coerceIn(0.18f, 0.48f)),
+            onPrimaryContainer = tone(0.22f, chroma = 0.45f),
             secondary = tone(0.44f, chroma = 0.22f),
             onSecondary = Color.White,
-            secondaryContainer = tone(0.88f, chroma = 0.25f),
-            onSecondaryContainer = tone(0.24f, chroma = 0.25f),
+            secondaryContainer = tone(0.91f, chroma = 0.22f),
+            onSecondaryContainer = tone(0.22f, chroma = 0.25f),
             tertiary = tone(0.45f, chroma = 0.25f),
-            tertiaryContainer = tone(0.89f, chroma = 0.28f),
-            onTertiaryContainer = tone(0.24f, chroma = 0.3f),
-            background = tone(0.985f, chroma = 0.06f),
-            onBackground = tone(0.16f, chroma = 0.08f),
-            surface = tone(0.985f, chroma = 0.06f),
-            onSurface = tone(0.16f, chroma = 0.08f),
-            surfaceVariant = tone(0.90f, chroma = 0.12f),
-            onSurfaceVariant = tone(0.38f, chroma = 0.10f),
+            tertiaryContainer = tone(0.90f, chroma = 0.26f),
+            onTertiaryContainer = tone(0.22f, chroma = 0.3f),
+            background = Color.White,
+            onBackground = Color(0xFF191C1A),
+            surface = Color.White,
+            onSurface = Color(0xFF191C1A),
+            surfaceVariant = Color(0xFFEEF1EF),
+            onSurfaceVariant = Color(0xFF5B605D),
+            surfaceBright = Color.White,
+            surfaceDim = Color(0xFFE6E8E6),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = tone(0.962f, chroma = 0.09f),
-            surfaceContainer = tone(0.942f, chroma = 0.10f),
-            surfaceContainerHigh = tone(0.915f, chroma = 0.11f),
-            surfaceContainerHighest = tone(0.888f, chroma = 0.12f),
-            outline = tone(0.50f, chroma = 0.08f),
-            outlineVariant = tone(0.84f, chroma = 0.10f),
+            surfaceContainerLow = Color(0xFFF8F9F8),
+            surfaceContainer = Color(0xFFF3F4F3),
+            surfaceContainerHigh = Color(0xFFEEEFEE),
+            surfaceContainerHighest = Color(0xFFE8EAE8),
+            outline = Color(0xFF8C918E),
+            outlineVariant = Color(0xFFE3E6E4),
         )
     }
 }
@@ -165,14 +172,15 @@ fun XmproTheme(
     val context = LocalContext.current
     val wallpapered = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val base = remember(darkTheme, wallpapered, seed) {
+        val neutral = seededScheme(seed, darkTheme)
         when {
             wallpapered && darkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                dynamicDarkColorScheme(context)
+                dynamicDarkColorScheme(context).withNeutralSurfaces(neutral)
 
             wallpapered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                dynamicLightColorScheme(context)
+                dynamicLightColorScheme(context).withNeutralSurfaces(neutral)
 
-            else -> seededScheme(seed, darkTheme)
+            else -> neutral
         }
     }
     val scheme = if (darkTheme && oledBlack) {
@@ -180,20 +188,49 @@ fun XmproTheme(
             background = Color.Black,
             surface = Color.Black,
             surfaceDim = Color.Black,
-            surfaceBright = Color(0xFF202020),
-            surfaceVariant = base.surfaceContainerHigh,
+            surfaceBright = Color(0xFF202221),
+            surfaceVariant = Color(0xFF1A1C1B),
             surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF0E0B0A),
-            surfaceContainer = Color(0xFF15100F),
-            surfaceContainerHigh = Color(0xFF1E1817),
-            surfaceContainerHighest = Color(0xFF28201E),
-            outlineVariant = Color(0xFF3A3230),
+            surfaceContainerLow = Color(0xFF0A0B0A),
+            surfaceContainer = Color(0xFF111211),
+            surfaceContainerHigh = Color(0xFF1A1C1B),
+            surfaceContainerHighest = Color(0xFF242625),
+            outlineVariant = Color(0xFF2E312F),
         )
     } else {
         base
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(
+        colorScheme = scheme,
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(4.dp),
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(12.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(24.dp),
+        ),
+        content = content,
+    )
 }
+
+/** Keeps accent colours from dynamic wallpaper while preserving clean neutral page surfaces. */
+private fun ColorScheme.withNeutralSurfaces(neutral: ColorScheme): ColorScheme = copy(
+    background = neutral.background,
+    onBackground = neutral.onBackground,
+    surface = neutral.surface,
+    onSurface = neutral.onSurface,
+    surfaceVariant = neutral.surfaceVariant,
+    onSurfaceVariant = neutral.onSurfaceVariant,
+    surfaceBright = neutral.surfaceBright,
+    surfaceDim = neutral.surfaceDim,
+    surfaceContainerLowest = neutral.surfaceContainerLowest,
+    surfaceContainerLow = neutral.surfaceContainerLow,
+    surfaceContainer = neutral.surfaceContainer,
+    surfaceContainerHigh = neutral.surfaceContainerHigh,
+    surfaceContainerHighest = neutral.surfaceContainerHighest,
+    outline = neutral.outline,
+    outlineVariant = neutral.outlineVariant,
+)
 
 /**
  * Establishes the theme text colours for a screen that paints its own background.
