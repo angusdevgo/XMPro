@@ -542,7 +542,11 @@ class XmlyClient(
      * Paid tracks are only resolved for a logged-in account with listening time
      * available; the caller must treat `requiresReward` as a billing obligation.
      */
-    fun resolve(number: String, quality: String = "auto"): ResolvedAudio {
+    fun resolve(
+        number: String,
+        quality: String = "auto",
+        preferDataSaver: Boolean = false,
+    ): ResolvedAudio {
         val requested = if (quality == "auto") "auto" else quality.lowercase()
         if (requested != "auto" && requested !in QUALITIES) {
             throw XmlyException("invalid_quality", "音质设置无效", definitive = true)
@@ -612,7 +616,8 @@ class XmlyClient(
         val chosen = if (requested != "auto" && candidates.containsKey(requested)) {
             requested
         } else {
-            QUALITIES.first { candidates.containsKey(it) }
+            val order = if (preferDataSaver) CELLULAR_AUTO_QUALITIES else QUALITIES
+            order.first { candidates.containsKey(it) }
         }
         val track = trackFromApi(info) ?: throw XmlyException("missing_track", "声音信息缺失")
         var url = candidates.getValue(chosen)
@@ -938,6 +943,7 @@ class XmlyClient(
             "1&_device=android&a1b2c3d4-e5f6-4789-abcd-ef0123456789&9.4.32; " +
                 "channel=and-d10; impl=com.ximalaya.ting.android; appid=1463"
         val QUALITIES = listOf("m4a_128", "m4a_64", "mp3_64", "mp3_32", "m4a_24")
+        val CELLULAR_AUTO_QUALITIES = listOf("m4a_64", "mp3_64", "m4a_128", "mp3_32", "m4a_24")
     }
 }
 

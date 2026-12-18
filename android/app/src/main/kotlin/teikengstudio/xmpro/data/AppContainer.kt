@@ -1,6 +1,8 @@
 package teikengstudio.xmpro.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.core.content.edit
 import teikengstudio.xmpro.api.XmlyClient
 import teikengstudio.xmpro.api.XmlyHttp
@@ -35,6 +37,24 @@ class AppContainer(context: Context) {
 
     /** Evicts stale HTTP sockets (e.g. after network switch or returning from background). */
     fun resetConnections() = http.resetConnections()
+
+    /**
+     * True when the active network is cellular/metered (4G/5G) rather than
+     * Wi-Fi or Ethernet. Used by `"auto"` streaming quality to prefer 64 kbps
+     * AAC on mobile data, halving cellular traffic and modem power for speech.
+     */
+    fun isCellularNetwork(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        ) {
+            return false
+        }
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || cm.isActiveNetworkMetered
+    }
 
     /** Account-bound client, or the anonymous client when [identity] is null. */
     fun client(identity: String?): XmlyClient =

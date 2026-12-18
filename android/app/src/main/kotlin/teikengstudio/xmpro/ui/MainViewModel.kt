@@ -1528,6 +1528,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     mediaId = played.id,
                     durationMs = (durationSeconds * 1000).toLong(),
                     startPositionMs = startAt,
+                    cacheKey = if (local == null) "track_${played.id}_${label.ifEmpty { quality }}" else null,
                 ) {
                     if (request != playRequest) return@start
                     resolvingPlayRequest = false
@@ -1574,12 +1575,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
     ): teikengstudio.xmpro.model.ResolvedAudio? {
         var lastError: Exception? = null
         val delays = longArrayOf(0L, 1_000L, 2_500L)
+        val dataSaver = container.isCellularNetwork()
         for (waitMs in delays) {
             if (waitMs > 0) delay(waitMs)
             if (request != playRequest) return null
             try {
                 return withContext(Dispatchers.IO) {
-                    container.client(container.activeAccount).resolve(trackNumber, quality)
+                    container.client(container.activeAccount)
+                        .resolve(trackNumber, quality, preferDataSaver = dataSaver)
                 }
             } catch (error: Exception) {
                 lastError = error

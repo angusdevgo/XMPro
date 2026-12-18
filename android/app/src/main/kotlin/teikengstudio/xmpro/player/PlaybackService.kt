@@ -64,6 +64,7 @@ class PlaybackService : MediaSessionService() {
     private var transitionTimeout: Job? = null
     private var fallbackAdvanceJob: Job? = null
     private var transitioning = false
+    private var offloadEnabled: Boolean? = null
 
     private val callback = object : MediaSession.Callback {
         override fun onConnect(
@@ -416,6 +417,7 @@ class PlaybackService : MediaSessionService() {
                         ).joinToString(" · "),
                         artworkUrl = played.coverUrl,
                         durationMs = durationMs,
+                        cacheKey = if (local == null) "track_${played.id}_${label.ifEmpty { quality }}" else null,
                     ),
                     startAt,
                 )
@@ -453,11 +455,13 @@ class PlaybackService : MediaSessionService() {
     ): teikengstudio.xmpro.model.ResolvedAudio {
         var lastError: Exception? = null
         val delays = longArrayOf(0L, 1_000L, 2_500L)
+        val dataSaver = container.isCellularNetwork()
         for (waitMs in delays) {
             if (waitMs > 0) delay(waitMs)
             try {
                 return withContext(Dispatchers.IO) {
-                    container.client(container.activeAccount).resolve(trackNumber, quality)
+                    container.client(container.activeAccount)
+                        .resolve(trackNumber, quality, preferDataSaver = dataSaver)
                 }
             } catch (error: Exception) {
                 lastError = error
@@ -467,10 +471,48 @@ class PlaybackService : MediaSessionService() {
         throw lastError ?: IOException("resolve failed")
     }
 
+    /**
+     * Enables hardware DSP audio offload when playback does not need software
+     * PCM processing (1.0x speed, no sound effect, zero volume boost, no
+     * silence skipping). Switches cleanly back to software decoding whenever
+     * any of those features is turned on.
+     */
+    private fun syncOffloadMode(exo: ExoPlayer) {
+        val effect = EffectBus.state.value
+        val dspNeeded = (effect.preset != EffectPreset.Off && effect.strength > 0) ||
+            effect.volumeBoost > 0
+        val skipSilenceNeeded = SmartSkip.isSilenceSkipEnabled
+        val speedChanged = kotlin.math.abs(exo.playbackParameters.speed - 1f) > 0.01f
+        val allowOffload = !dspNeeded && !skipSilenceNeeded && !speedChanged
+        if (offloadEnabled == allowOffload) return
+        offloadEnabled = allowOffload
+        val prefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(
+                if (allowOffload) {
+                    TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                } else {
+                    TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+                },
+            )
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(prefs)
+            .build()
+        Log.i(
+            "XMProPower",
+            "audioOffload=$allowOffload (dsp=$dspNeeded skip=$skipSilenceNeeded speed=${exo.playbackParameters.speed})",
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         val exo = ExoPlayer.Builder(this)
             .setRenderersFactory(SmartSkip.renderersFactory(this))
+            .setMediaSourceFactory(AudioCache.mediaSourceFactory(this))
+            .setLoadControl(AudioCache.loadControl())
             .build()
             .apply {
                 // Without a declared focus request the app played over every
@@ -484,12 +526,13 @@ class PlaybackService : MediaSessionService() {
                         .build(),
                     /* handleAudioFocus = */ true,
                 )
-                // Long listens happen with the screen off; without this the
-                // network radio is allowed to sleep mid-episode and the stream
-                // simply stops where the buffer ran out.
-                setWakeMode(C.WAKE_MODE_NETWORK)
+                // Hold only the local CPU wake lock while actively buffering or
+                // software-decoding; episode-gap network resolution already
+                // acquires transitionWakeLock + transitionWifiLock briefly.
+                setWakeMode(C.WAKE_MODE_LOCAL)
                 setHandleAudioBecomingNoisy(true)
             }
+        syncOffloadMode(exo)
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
@@ -515,6 +558,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                syncOffloadMode(exo)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 endTransition()
             }
@@ -528,7 +575,15 @@ class PlaybackService : MediaSessionService() {
             }
         })
         serviceScope.launch {
-            EffectBus.state.collect { state -> effects.apply(audioSessionId, state) }
+            EffectBus.state.collect { state ->
+                effects.apply(audioSessionId, state)
+                syncOffloadMode(exo)
+            }
+        }
+        serviceScope.launch {
+            SmartSkip.silenceSkipActive.collect {
+                syncOffloadMode(exo)
+            }
         }
         val wrapper = QueueForwardingPlayer(exo)
         player = exo
@@ -603,9 +658,13 @@ internal fun mediaItemFor(
     artist: String,
     artworkUrl: String?,
     durationMs: Long = 0L,
+    cacheKey: String? = null,
 ): MediaItem = MediaItem.Builder()
     .setMediaId(mediaId)
     .setUri(url)
+    .apply {
+        if (!cacheKey.isNullOrBlank()) setCustomCacheKey(cacheKey)
+    }
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)

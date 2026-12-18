@@ -126,6 +126,7 @@ class PlaybackController(private val context: Context) {
         mediaId: String = "",
         durationMs: Long = 0,
         startPositionMs: Long = 0,
+        cacheKey: String? = null,
         onStarted: () -> Unit,
     ) {
         playbackStarted = onStarted
@@ -139,6 +140,7 @@ class PlaybackController(private val context: Context) {
                     artist = artist,
                     artworkUrl = artworkUrl,
                     durationMs = durationMs,
+                    cacheKey = cacheKey,
                 ),
                 startPositionMs.coerceAtLeast(0),
             )
