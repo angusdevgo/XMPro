@@ -351,7 +351,7 @@ private fun DanmakuPill(
                 modifier = Modifier
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFFFD166)),
+                    .background(androidx.compose.material3.MaterialTheme.colorScheme.primary),
             )
         }
         Text(

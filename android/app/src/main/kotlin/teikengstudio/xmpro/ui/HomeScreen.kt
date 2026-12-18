@@ -1230,12 +1230,12 @@ private fun AlbumCard(
                     stats?.score?.let { score ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
                         ) {
                             Text(
                                 "%.1f 分".format(score),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
@@ -1244,12 +1244,12 @@ private fun AlbumCard(
                     if (stats?.finished == true) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         ) {
                             Text(
                                 "完结",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
@@ -1812,9 +1812,9 @@ private fun CompactAlbumRow(
     ) {
         if (rank != null) {
             val rankColor = when (rank) {
-                1 -> Color(0xFFD47B14)
-                2, 3 -> scheme.primary
-                else -> scheme.onSurfaceVariant
+                1 -> scheme.primary
+                2, 3 -> scheme.primary.copy(alpha = 0.78f)
+                else -> scheme.onSurfaceVariant.copy(alpha = 0.72f)
             }
             Text(
                 text = rank.toString(),

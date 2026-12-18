@@ -533,9 +533,10 @@ class AppContainer(context: Context) {
         }
     }
 
-    /** Seed colour packed as ARGB; the coral default matches the old client. */
+    /** Seed colour packed as ARGB; defaults to the brand pine-mint palette. */
     fun seedColor(): Int = store.state().optJSONObject("settings")
-        ?.optJSONObject("appearance")?.optInt("seedColor", 0)?.takeIf { it != 0 } ?: 0xFFE57373.toInt()
+        ?.optJSONObject("appearance")?.optInt("seedColor", 0)?.takeIf { it != 0 }
+        ?: teikengstudio.xmpro.ui.theme.DefaultSeedArgb
 
     fun setSeedColor(argb: Int) {
         store.transaction { state ->

@@ -20,18 +20,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-/** Mirrors AppAppearance.defaultSeedColor from the previous Flutter theme. */
-val DefaultSeedColor = Color(0xFFE57373)
+/** Brand default seed aligned with XMPro's pine-mint launcher icon. */
+val DefaultSeedColor = Color(0xFF2E8B67)
+val DefaultSeedArgb: Int = 0xFF2E8B67.toInt()
 
-/** Seed presets offered in 外观；the first entry is the historical default. */
+/** Seed presets offered in 外观；the first entry is the brand default. */
 val SeedPresets: List<Pair<String, Color>> = listOf(
-    "珊瑚" to Color(0xFFE57373),
-    "樱粉" to Color(0xFFF06292),
-    "琥珀" to Color(0xFFFB8C00),
-    "森绿" to Color(0xFF43A047),
+    "草色" to Color(0xFF2E8B67),
     "青瓷" to Color(0xFF26A69A),
-    "静谧蓝" to Color(0xFF42A5F5),
-    "紫罗兰" to Color(0xFF9575CD),
+    "静谧蓝" to Color(0xFF3B82F6),
+    "紫罗兰" to Color(0xFF7E6BC4),
+    "珊瑚" to Color(0xFFE06C6C),
+    "樱粉" to Color(0xFFE56B92),
+    "琥珀" to Color(0xFFE68A1E),
 )
 
 /**
@@ -48,17 +49,17 @@ fun seededScheme(seed: Color, dark: Boolean): ColorScheme {
     fun tone(lightness: Float, chroma: Float = s): Color = hsl(h, chroma, lightness)
     return if (dark) {
         darkColorScheme(
-            primary = tone(0.78f, chroma = (s * 0.7f).coerceIn(0.2f, 0.6f)),
-            onPrimary = tone(0.20f, chroma = 0.5f),
-            primaryContainer = tone(0.36f, chroma = (s * 0.6f).coerceIn(0.18f, 0.5f)),
-            onPrimaryContainer = tone(0.90f, chroma = 0.35f),
-            secondary = tone(0.72f, chroma = 0.22f),
-            onSecondary = tone(0.22f, chroma = 0.25f),
-            secondaryContainer = tone(0.32f, chroma = 0.22f),
-            onSecondaryContainer = tone(0.88f, chroma = 0.25f),
-            tertiary = tone(0.76f, chroma = 0.25f),
-            tertiaryContainer = tone(0.34f, chroma = 0.25f),
-            onTertiaryContainer = tone(0.90f, chroma = 0.25f),
+            primary = tone(0.76f, chroma = (s * 0.68f).coerceIn(0.22f, 0.56f)),
+            onPrimary = tone(0.18f, chroma = 0.45f),
+            primaryContainer = tone(0.30f, chroma = (s * 0.48f).coerceIn(0.15f, 0.42f)),
+            onPrimaryContainer = tone(0.90f, chroma = 0.30f),
+            secondary = tone(0.74f, chroma = 0.08f),
+            onSecondary = tone(0.20f, chroma = 0.08f),
+            secondaryContainer = tone(0.26f, chroma = 0.07f),
+            onSecondaryContainer = tone(0.88f, chroma = 0.08f),
+            tertiary = tone(0.76f, chroma = (s * 0.36f).coerceIn(0.12f, 0.28f)),
+            tertiaryContainer = tone(0.28f, chroma = (s * 0.30f).coerceIn(0.10f, 0.24f)),
+            onTertiaryContainer = tone(0.90f, chroma = 0.20f),
             background = Color(0xFF111312),
             onBackground = Color(0xFFE1E3E0),
             surface = Color(0xFF111312),
@@ -77,17 +78,17 @@ fun seededScheme(seed: Color, dark: Boolean): ColorScheme {
         )
     } else {
         lightColorScheme(
-            primary = tone(0.42f, chroma = (s * 0.85f).coerceIn(0.3f, 0.7f)),
+            primary = tone(0.38f, chroma = (s * 0.85f).coerceIn(0.30f, 0.64f)),
             onPrimary = Color.White,
-            primaryContainer = tone(0.90f, chroma = (s * 0.50f).coerceIn(0.18f, 0.48f)),
-            onPrimaryContainer = tone(0.22f, chroma = 0.45f),
-            secondary = tone(0.44f, chroma = 0.22f),
+            primaryContainer = tone(0.92f, chroma = (s * 0.42f).coerceIn(0.14f, 0.38f)),
+            onPrimaryContainer = tone(0.22f, chroma = 0.42f),
+            secondary = tone(0.42f, chroma = 0.08f),
             onSecondary = Color.White,
-            secondaryContainer = tone(0.91f, chroma = 0.22f),
-            onSecondaryContainer = tone(0.22f, chroma = 0.25f),
-            tertiary = tone(0.45f, chroma = 0.25f),
-            tertiaryContainer = tone(0.90f, chroma = 0.26f),
-            onTertiaryContainer = tone(0.22f, chroma = 0.3f),
+            secondaryContainer = tone(0.93f, chroma = 0.06f),
+            onSecondaryContainer = tone(0.22f, chroma = 0.08f),
+            tertiary = tone(0.40f, chroma = (s * 0.38f).coerceIn(0.14f, 0.30f)),
+            tertiaryContainer = tone(0.92f, chroma = (s * 0.30f).coerceIn(0.12f, 0.24f)),
+            onTertiaryContainer = tone(0.22f, chroma = 0.24f),
             background = Color.White,
             onBackground = Color(0xFF191C1A),
             surface = Color.White,
@@ -172,16 +173,16 @@ fun XmproTheme(
     val context = LocalContext.current
     val wallpapered = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val base = remember(darkTheme, wallpapered, seed) {
-        val neutral = seededScheme(seed, darkTheme)
-        when {
+        val effectiveSeed = when {
             wallpapered && darkTheme && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                dynamicDarkColorScheme(context).withNeutralSurfaces(neutral)
+                dynamicDarkColorScheme(context).primary
 
             wallpapered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                dynamicLightColorScheme(context).withNeutralSurfaces(neutral)
+                dynamicLightColorScheme(context).primary
 
-            else -> neutral
+            else -> seed
         }
+        seededScheme(effectiveSeed, darkTheme)
     }
     val scheme = if (darkTheme && oledBlack) {
         base.copy(
@@ -212,25 +213,6 @@ fun XmproTheme(
         content = content,
     )
 }
-
-/** Keeps accent colours from dynamic wallpaper while preserving clean neutral page surfaces. */
-private fun ColorScheme.withNeutralSurfaces(neutral: ColorScheme): ColorScheme = copy(
-    background = neutral.background,
-    onBackground = neutral.onBackground,
-    surface = neutral.surface,
-    onSurface = neutral.onSurface,
-    surfaceVariant = neutral.surfaceVariant,
-    onSurfaceVariant = neutral.onSurfaceVariant,
-    surfaceBright = neutral.surfaceBright,
-    surfaceDim = neutral.surfaceDim,
-    surfaceContainerLowest = neutral.surfaceContainerLowest,
-    surfaceContainerLow = neutral.surfaceContainerLow,
-    surfaceContainer = neutral.surfaceContainer,
-    surfaceContainerHigh = neutral.surfaceContainerHigh,
-    surfaceContainerHighest = neutral.surfaceContainerHighest,
-    outline = neutral.outline,
-    outlineVariant = neutral.outlineVariant,
-)
 
 /**
  * Establishes the theme text colours for a screen that paints its own background.

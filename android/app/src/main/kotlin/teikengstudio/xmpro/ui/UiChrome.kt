@@ -63,19 +63,27 @@ internal data class GlassSurfaceStyle(
 internal fun rememberGlassSurfaceStyle(frosted: Boolean = false): GlassSurfaceStyle {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
-    return remember(scheme.surface, scheme.surfaceContainerHigh, scheme.outlineVariant, isDark, frosted) {
+    return remember(scheme.surface, scheme.surfaceContainerHigh, scheme.surfaceContainer, scheme.surfaceContainerLow, scheme.outlineVariant, isDark, frosted) {
         if (frosted) {
-            val top = if (isDark) Color(0xEC2E333B) else Color(0xECF5F7FA)
-            val bottom = if (isDark) Color(0xE21A1D23) else Color(0xE0E7ECF2)
+            val top = if (isDark) {
+                scheme.surfaceContainerHigh.copy(alpha = 0.92f)
+            } else {
+                Color.White.copy(alpha = 0.94f)
+            }
+            val bottom = if (isDark) {
+                scheme.surfaceContainer.copy(alpha = 0.88f)
+            } else {
+                scheme.surfaceContainerLow.copy(alpha = 0.90f)
+            }
             GlassSurfaceStyle(
                 fill = Brush.verticalGradient(listOf(top, bottom)),
                 border = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (isDark) 0.30f else 0.96f),
-                    0.52f to Color.White.copy(alpha = if (isDark) 0.10f else 0.42f),
-                    1f to if (isDark) Color(0x22FFFFFF) else Color(0x28788192),
+                    0f to Color.White.copy(alpha = if (isDark) 0.22f else 0.96f),
+                    0.52f to Color.White.copy(alpha = if (isDark) 0.08f else 0.50f),
+                    1f to if (isDark) Color.White.copy(alpha = 0.10f) else scheme.outlineVariant.copy(alpha = 0.52f),
                 ),
-                shadowAmbient = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
-                shadowSpot = Color.Black.copy(alpha = if (isDark) 0.55f else 0.20f),
+                shadowAmbient = Color.Black.copy(alpha = if (isDark) 0.42f else 0.10f),
+                shadowSpot = Color.Black.copy(alpha = if (isDark) 0.52f else 0.16f),
                 isDark = isDark,
             )
         } else if (isDark) {

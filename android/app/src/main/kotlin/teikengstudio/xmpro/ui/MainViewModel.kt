@@ -205,7 +205,7 @@ data class UiState(
     val recommendedOutroSeconds: Int? = null,
     val recommendedAlbumId: String = "",
     val dynamicColor: Boolean = false,
-    val seedColor: Int = 0xFFE57373.toInt(),
+    val seedColor: Int = teikengstudio.xmpro.ui.theme.DefaultSeedArgb,
     /** Open social sheet: null closed, otherwise 关注 / 粉丝 / 订阅 / 收藏. */
     /** Anchor homepage overlay opened from a following / fans row. */
     val userPage: teikengstudio.xmpro.model.UserPage? = null,

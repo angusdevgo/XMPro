@@ -303,44 +303,12 @@ fun SettingsScreen(
 
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
-    val isOled = isDark && oledBlack
-    val topGlowPrimary = scheme.primaryContainer.copy(
-        alpha = when {
-            isOled -> 0.10f
-            isDark -> 0.20f
-            else -> 0.34f
-        },
-    )
-    val topGlowTertiary = scheme.tertiaryContainer.copy(
-        alpha = when {
-            isOled -> 0.05f
-            isDark -> 0.12f
-            else -> 0.22f
-        },
-    )
+    val pageBackground = if (isDark) scheme.surface else scheme.surfaceContainerLow
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(scheme.surface)
-            .drawBehind {
-                // Soft ambient radial glow behind translucent glass surfaces so
-                // cards read as frosted material rather than flat grey blocks.
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(topGlowPrimary, Color.Transparent),
-                        center = Offset(size.width * 0.18f, size.height * 0.04f),
-                        radius = size.width * 0.95f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(topGlowTertiary, Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.14f),
-                        radius = size.width * 0.78f,
-                    ),
-                )
-            },
+            .background(pageBackground),
     ) {
         AnimatedContent(
             targetState = page,
@@ -828,7 +796,6 @@ private fun SettingsRoot(
                 title = "账号与听时",
                 subtitle = if (current == null) "未登录" else "多账号、听时领取与登录方式",
                 icon = Icons.Filled.Person,
-                accent = scheme.primary,
                 onClick = { onNavigate(SettingsPage.Account) },
             )
             InsetGroupDivider()
@@ -836,7 +803,6 @@ private fun SettingsRoot(
                 title = "播放设置",
                 subtitle = "音质 · 音效 · 跳过头尾",
                 icon = Icons.Filled.PlayCircleOutline,
-                accent = scheme.tertiary,
                 onClick = { onNavigate(SettingsPage.Playback) },
             )
             InsetGroupDivider()
@@ -849,7 +815,6 @@ private fun SettingsRoot(
                         formatBytes(state.downloads.sumOf { it.total.coerceAtLeast(it.received) })
                 },
                 icon = Icons.Filled.FileDownload,
-                accent = scheme.secondary,
                 onClick = { onNavigate(SettingsPage.Downloads) },
             )
         }
@@ -859,7 +824,6 @@ private fun SettingsRoot(
                 title = "外观",
                 subtitle = themeLabel(themeMode),
                 icon = Icons.Filled.Palette,
-                accent = scheme.primary,
                 onClick = { onNavigate(SettingsPage.Appearance) },
             )
             InsetGroupDivider()
@@ -867,7 +831,6 @@ private fun SettingsRoot(
                 title = "备份与恢复",
                 subtitle = "导出订阅、书签与登录信息",
                 icon = Icons.Filled.SaveAlt,
-                accent = scheme.secondary,
                 onClick = { onNavigate(SettingsPage.Backup) },
             )
             InsetGroupDivider()
@@ -875,7 +838,6 @@ private fun SettingsRoot(
                 title = "关于",
                 subtitle = "版本信息与更新",
                 icon = Icons.Filled.Info,
-                accent = scheme.tertiary,
                 onClick = { onNavigate(SettingsPage.About) },
             )
         }
@@ -914,15 +876,8 @@ private fun ProfileHeader(
                     Modifier
                         .size(62.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    scheme.primary.copy(alpha = 0.38f),
-                                    scheme.tertiary.copy(alpha = 0.24f),
-                                ),
-                            ),
-                        )
-                        .padding(2.dp)
+                        .background(scheme.outlineVariant.copy(alpha = 0.45f))
+                        .padding(1.5.dp)
                         .clip(CircleShape)
                         .background(scheme.primaryContainer),
                     contentAlignment = Alignment.Center,
@@ -1639,31 +1594,30 @@ private fun SettingsGroup(
     val fillBrush = if (isDark) {
         Brush.verticalGradient(
             listOf(
-                scheme.surfaceContainerHigh.copy(alpha = if (elevated) 0.58f else 0.48f),
-                scheme.surfaceContainerLow.copy(alpha = if (elevated) 0.46f else 0.38f),
+                scheme.surfaceContainerHigh.copy(alpha = if (elevated) 0.72f else 0.58f),
+                scheme.surfaceContainer.copy(alpha = if (elevated) 0.64f else 0.50f),
             ),
         )
     } else {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (elevated) 0.84f else 0.74f),
-                scheme.surfaceContainerLow.copy(alpha = if (elevated) 0.74f else 0.66f),
+                Color.White,
+                Color.White.copy(alpha = 0.96f),
             ),
         )
     }
     val rimBrush = if (isDark) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (elevated) 0.18f else 0.13f),
-                scheme.outlineVariant.copy(alpha = 0.16f),
-                Color.White.copy(alpha = 0.04f),
+                Color.White.copy(alpha = if (elevated) 0.14f else 0.10f),
+                scheme.outlineVariant.copy(alpha = 0.18f),
             ),
         )
     } else {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.96f),
-                scheme.outlineVariant.copy(alpha = 0.30f),
+                scheme.outlineVariant.copy(alpha = 0.36f),
+                scheme.outlineVariant.copy(alpha = 0.48f),
             ),
         )
     }
@@ -1674,10 +1628,10 @@ private fun SettingsGroup(
             .then(
                 if (!isDark) {
                     Modifier.shadow(
-                        elevation = if (elevated) 10.dp else 4.dp,
+                        elevation = if (elevated) 6.dp else 2.dp,
                         shape = shape,
-                        ambientColor = scheme.primary.copy(alpha = 0.08f),
-                        spotColor = scheme.primary.copy(alpha = 0.10f),
+                        ambientColor = Color.Black.copy(alpha = 0.04f),
+                        spotColor = Color.Black.copy(alpha = 0.06f),
                         clip = false,
                     )
                 } else {
@@ -1686,7 +1640,7 @@ private fun SettingsGroup(
             )
             .clip(shape)
             .background(fillBrush)
-            .border(0.85.dp, rimBrush, shape),
+            .border(0.6.dp, rimBrush, shape),
     ) {
         Column(Modifier.fillMaxWidth()) { content() }
     }
@@ -1742,12 +1696,7 @@ private fun SettingsRow(
             Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
-                .border(
-                    0.7.dp,
-                    accent.copy(alpha = if (isDark) 0.30f else 0.20f),
-                    RoundedCornerShape(12.dp),
-                ),
+                .background(accent.copy(alpha = if (isDark) 0.14f else 0.09f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -1967,7 +1916,6 @@ private fun AccountContent(
             title = "Cookie 登录",
             subtitle = "粘贴 Cookie 或登录 JSON",
             icon = Icons.Filled.Key,
-            accent = scheme.primary,
             onClick = onAddCookie,
         )
         InsetGroupDivider()
@@ -1975,7 +1923,6 @@ private fun AccountContent(
             title = "短信登录",
             subtitle = "手机号 + 安全验证",
             icon = Icons.Filled.Sms,
-            accent = scheme.tertiary,
             onClick = onAddSms,
         )
     }
@@ -1988,7 +1935,6 @@ private fun AccountContent(
                 "上次核验 " + SimpleDateFormat("M-d HH:mm", Locale.CHINA).format(Date(it.checkedAt.toEpochMilli()))
             } ?: "查询本机可用听时余额",
             icon = Icons.Filled.Schedule,
-            accent = scheme.secondary,
             onClick = { if (!state.accountBusy) onQueryQuota(current.identity) },
         )
         InsetGroupDivider()
@@ -2058,7 +2004,7 @@ private fun SettingsSectionLabel(text: String) {
         text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 2.dp),
     )
 }
@@ -2142,12 +2088,7 @@ private fun ActionRow(
                 Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
-                    .border(
-                        0.7.dp,
-                        accent.copy(alpha = if (isDark) 0.30f else 0.20f),
-                        RoundedCornerShape(11.dp),
-                    ),
+                    .background(accent.copy(alpha = if (isDark) 0.14f else 0.09f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
@@ -2881,7 +2822,6 @@ private fun AboutPage(
                 title = "检查更新",
                 subtitle = if (state.updateChecking) "正在连接 GitHub…" else "连接官方仓库获取最新版本",
                 icon = Icons.Filled.Refresh,
-                accent = scheme.primary,
                 onClick = { if (!state.updateChecking) onCheckUpdate() },
             )
             InsetGroupDivider()
@@ -2889,7 +2829,6 @@ private fun AboutPage(
                 title = "反代加速",
                 subtitle = mirrorLabel,
                 icon = Icons.Filled.SwapHoriz,
-                accent = scheme.secondary,
                 onClick = { mirrorOpen = true },
             )
             InsetGroupDivider()
@@ -2897,7 +2836,6 @@ private fun AboutPage(
                 title = "GitHub 仓库",
                 subtitle = "查看源码与提交记录",
                 icon = Icons.Filled.Code,
-                accent = scheme.tertiary,
                 onClick = { onOpenLink(teikengstudio.xmpro.updater.Updater.WEB_URL) },
             )
         }

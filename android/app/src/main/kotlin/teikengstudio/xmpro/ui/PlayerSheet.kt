@@ -167,19 +167,6 @@ fun PlayerSheet(
     val audioPillActive = effectActive || boostActive
     val qualityLabel = formatQuality(state.playingQuality).ifEmpty { state.playingQuality }
     val surface = MaterialTheme.colorScheme.surface
-    val ambientGlow = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-    val backgroundModifier = if (surface == Color.Black) {
-        Modifier.background(Color.Black)
-    } else {
-        Modifier
-            .background(surface)
-            .background(
-                Brush.verticalGradient(
-                    0f to ambientGlow,
-                    0.48f to Color.Transparent,
-                ),
-            )
-    }
 
     BackHandler {
         when {
