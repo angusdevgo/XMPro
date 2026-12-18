@@ -22,6 +22,7 @@ class PlayPosition(
         put("album", track.album)
         put("album_id", track.albumKey)
         put("cover_url", track.coverUrl ?: "")
+        if (track.duration.isFinite() && track.duration > 0.0) put("duration", track.duration)
         put("position", positionSeconds)
         put("at", at)
     }
@@ -35,6 +36,7 @@ class PlayPosition(
                 title = value.optString("title"),
                 album = value.optString("album"),
                 albumId = value.optString("album_id"),
+                duration = value.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
                 coverUrl = value.optString("cover_url").takeIf { it.isNotEmpty() },
             )
             return PlayPosition(

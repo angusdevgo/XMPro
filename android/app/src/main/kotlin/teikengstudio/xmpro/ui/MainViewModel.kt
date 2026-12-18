@@ -293,6 +293,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private var sessionTrack: Track? = null
     private var sessionStartedAt = 0L
 
+    /** Last fetched cloud history rows for the active account, before local merging. */
+    private var cloudHistory: List<HistoryRecord> = emptyList()
+
     /**
      * Account that started the current session. Progress must be reported to the
      * account that consumed the listening time, not to whatever is active later.
@@ -1461,7 +1464,15 @@ class MainViewModel(private val context: Context, private val container: AppCont
         lastPlayStartedAt = System.currentTimeMillis()
         outroSkippedTrackId = null
         // Report the outgoing track before the player swaps media.
-        if (sessionTrack != null && sessionTrack?.id != track.id) syncProgress()
+        if (sessionTrack != null && sessionTrack?.id != track.id) {
+            syncProgress()
+        } else if (sessionTrack == null && previous.playing != null && previous.playing.id != track.id) {
+            // Cold-start restored sessions have no active sessionTrack yet; still
+            // remember the previous book locally before switching away.
+            val prevPosSec = (_position.value / 1000.0).coerceAtLeast(0.0)
+            runCatching { container.rememberPosition(previous.playing, prevPosSec) }
+            refreshPositions()
+        }
         _state.update {
             if (keepFull) {
                 it.copy(
@@ -1497,7 +1508,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     val resolved = resolveTrackWithRetry(track.number, quality, request)
                         ?: return@launch
                     url = resolved.url
-                    played = resolved.track
+                    played = fillTrackMetadata(resolved.track, fallback = track)
                     label = resolved.actualQuality
                 }
                 // A newer tap already won; drop this result instead of overriding it.
@@ -1533,7 +1544,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     if (request != playRequest) return@start
                     resolvingPlayRequest = false
                     sessionTrack = played
-                    sessionStartedAt = System.currentTimeMillis()
+                    sessionStartedAt = teikengstudio.xmpro.api.ServerClock.now()
                     sessionIdentity = container.activeAccount
                     _state.update {
                         it.copy(playing = played, playingQuality = label, restoredSession = false)
@@ -2044,7 +2055,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val identity = container.activeAccount ?: return
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { XmlyHistory(container.client(identity)).records() } }
-                .onSuccess { records -> _state.update { it.copy(history = records) } }
+                .onSuccess { records ->
+                    cloudHistory = records
+                    _state.update {
+                        it.copy(history = teikengstudio.xmpro.data.HistoryMerger.merge(records, it.albumPositions))
+                    }
+                }
         }
     }
 
@@ -2145,24 +2161,39 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (records.isEmpty()) return
         val identity = container.activeAccount ?: return
         viewModelScope.launch {
-            val removed = mutableSetOf<String>()
+            val cloudIds = cloudHistory.map { it.track.id }.toSet()
+            val removedIds = mutableSetOf<String>()
+            val removedAlbums = mutableSetOf<String>()
+            val removedNumbers = mutableSetOf<String>()
             var failure: String? = null
             withContext(Dispatchers.IO) {
                 val history = XmlyHistory(container.client(identity))
                 for (record in records) {
-                    try {
-                        history.delete(record)
-                        removed += record.track.id
-                    } catch (error: Exception) {
-                        failure = describe(error)
-                        break
+                    if (record.track.id in cloudIds) {
+                        try {
+                            history.delete(record)
+                        } catch (error: Exception) {
+                            failure = describe(error)
+                            break
+                        }
                     }
+                    removedIds += record.track.id
+                    if (record.track.albumKey.isNotEmpty()) removedAlbums += record.track.albumKey
+                    if (record.track.number.isNotEmpty()) removedNumbers += record.track.number
                 }
+            }
+            if (removedIds.isNotEmpty()) {
+                cloudHistory = cloudHistory.filterNot {
+                    it.track.id in removedIds ||
+                        (it.track.albumKey.isNotEmpty() && it.track.albumKey in removedAlbums)
+                }
+                runCatching { container.removePositions(removedAlbums, removedNumbers) }
+                refreshPositions()
             }
             _state.update { current ->
                 current.copy(
-                    history = current.history.filterNot { it.track.id in removed },
-                    message = failure ?: "已删除 ${removed.size} 条历史记录",
+                    history = teikengstudio.xmpro.data.HistoryMerger.merge(cloudHistory, current.albumPositions),
+                    message = failure ?: "已删除 ${removedIds.size} 条历史记录",
                 )
             }
         }
@@ -2779,7 +2810,28 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * Called on pause, track change, and from the ticker, so a killed process
      * loses at most one interval of progress.
      */
-    /** Re-reads the locally remembered album positions. */
+    /** Fills missing album/cover/duration fields on a resolved track from the catalogue entry. */
+    private fun fillTrackMetadata(resolved: Track, fallback: Track): Track {
+        if (resolved.albumKey.isNotEmpty() &&
+            resolved.album.isNotEmpty() &&
+            !resolved.coverUrl.isNullOrEmpty() &&
+            resolved.duration > 0.0
+        ) {
+            return resolved
+        }
+        return Track(
+            rawId = resolved.number.ifEmpty { fallback.number },
+            title = resolved.title.ifEmpty { fallback.title },
+            artist = resolved.artist.ifEmpty { fallback.artist },
+            album = resolved.album.ifEmpty { fallback.album },
+            albumId = resolved.albumKey.ifEmpty { fallback.albumKey },
+            duration = if (resolved.duration > 0.0) resolved.duration else fallback.duration,
+            coverUrl = resolved.coverUrl?.takeIf { it.isNotEmpty() } ?: fallback.coverUrl,
+            raw = resolved.raw.ifEmpty { fallback.raw },
+        )
+    }
+
+    /** Re-reads the locally remembered album positions and refreshes the merged history view. */
     private fun refreshPositions() {
         val grouped = runCatching {
             container.positions()
@@ -2787,26 +2839,36 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 .groupBy { it.albumKey }
                 .mapValues { (_, rows) -> rows.sortedByDescending { it.at } }
         }.getOrDefault(emptyMap())
-        _state.update { it.copy(albumPositions = grouped) }
+        _state.update {
+            it.copy(
+                albumPositions = grouped,
+                history = teikengstudio.xmpro.data.HistoryMerger.merge(cloudHistory, grouped),
+            )
+        }
     }
 
     private fun syncProgress() {
         val track = sessionTrack ?: return
-        val started = sessionStartedAt
-        if (started <= 0) return
+        val startedRaw = sessionStartedAt
+        if (startedRaw <= 0) return
         val position = playback.currentPosition() / 1000.0
-        val endedAt = System.currentTimeMillis()
+        val endedAt = teikengstudio.xmpro.api.ServerClock.now()
+        val started = startedRaw.coerceAtMost(endedAt).coerceAtLeast(1L)
         // Written before the network call so a failed sync still keeps the place
-        // reachable from this device.
+        // reachable from this device and visible in the History tab immediately.
         runCatching { container.rememberPosition(track, position) }
         refreshPositions()
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     XmlyHistory(container.client(sessionIdentity ?: container.activeAccount))
-                        .sync(track, position, started.coerceAtLeast(1), endedAt)
+                        .sync(track, position, started, endedAt)
                 }
             }.onFailure { error ->
+                android.util.Log.w(
+                    "XMProHistory",
+                    "sync failed track=${track.id} album=${track.albumKey}: ${error.message}",
+                )
                 // A missing or expired login is the one failure the user can act
                 // on; anything else stays silent so playback is never interrupted.
                 val code = (error as? XmlyException)?.code
@@ -2975,6 +3037,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             } else {
                 null
             }
+            records.getOrNull()?.let { cloudHistory = it }
             _state.update { state ->
                 state.copy(
                     subscriptions = subscriptions.getOrNull()?.items ?: state.subscriptions,
@@ -2983,7 +3046,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     updates = updates.getOrNull()?.items ?: state.updates,
                     moreUpdates = updates.getOrNull()?.hasMore ?: state.moreUpdates,
                     nextTimeline = updates.getOrNull()?.nextTimeline ?: state.nextTimeline,
-                    history = records.getOrNull() ?: state.history,
+                    history = teikengstudio.xmpro.data.HistoryMerger.merge(cloudHistory, state.albumPositions),
                     favorites = favorites.getOrNull()?.items ?: state.favorites,
                     moreFavorites = favorites.getOrNull()?.hasMore ?: state.moreFavorites,
                     favoritePage = if (favorites.isSuccess) 1 else state.favoritePage,
@@ -3234,6 +3297,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun signOut() {
         val identity = _state.value.account
         container.signOut(identity)
+        cloudHistory = emptyList()
         _state.update {
             it.copy(
                 signedIn = false,
@@ -3242,6 +3306,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 subscriptions = emptyList(),
                 updates = emptyList(),
                 history = emptyList(),
+                albumPositions = emptyMap(),
                 favorites = emptyList(),
                 message = "已退出账号",
             )
@@ -3304,6 +3369,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             _state.update { it.copy(accountBusy = true) }
             try {
                 withContext(Dispatchers.IO) { container.switchAccount(identity) }
+                cloudHistory = emptyList()
                 _state.update {
                     it.copy(
                         signedIn = true,
@@ -3316,6 +3382,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         moreUpdates = false,
                         nextTimeline = null,
                         history = emptyList(),
+                        albumPositions = emptyMap(),
                         favorites = emptyList(),
                         moreFavorites = false,
                         favoritePage = 0,
@@ -3324,6 +3391,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         message = "已切换账号",
                     )
                 }
+                refreshPositions()
                 refreshListening()
                 loadHome()
             } catch (error: Exception) {

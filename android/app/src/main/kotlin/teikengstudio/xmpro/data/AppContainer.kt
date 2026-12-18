@@ -443,6 +443,32 @@ class AppContainer(context: Context) {
     }
 
     /**
+     * Drops locally remembered positions matching [albumKeys] or [trackNumbers]
+     * so deleting a row in the History tab does not immediately re-appear from
+     * the local cache.
+     */
+    fun removePositions(albumKeys: Set<String>, trackNumbers: Set<String>): List<org.json.JSONObject> {
+        val identity = activeAccount ?: return emptyList()
+        if (albumKeys.isEmpty() && trackNumbers.isEmpty()) return positions()
+        store.transaction { state ->
+            val account = state.optJSONObject("library")?.optJSONObject(identity) ?: return@transaction
+            val existing = account.optJSONArray("positions") ?: return@transaction
+            val kept = org.json.JSONArray()
+            for (index in 0 until existing.length()) {
+                val row = existing.optJSONObject(index) ?: continue
+                val rowAlbum = row.optString("album_id")
+                val rowNumber = row.optString("number")
+                if ((rowAlbum.isNotEmpty() && rowAlbum in albumKeys) || rowNumber in trackNumbers) {
+                    continue
+                }
+                kept.put(row)
+            }
+            account.put("positions", kept)
+        }
+        return positions()
+    }
+
+    /**
      * The episode the app was left on, if any.
      *
      * Stored under the reserved `queue` key so the state file keeps its shape.
