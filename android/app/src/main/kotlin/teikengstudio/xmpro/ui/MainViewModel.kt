@@ -357,6 +357,25 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private val danmakuCache = LinkedHashMap<String, List<teikengstudio.xmpro.model.Comment>>()
     private var danmakuJob: Job? = null
 
+    private class PrefetchedAudio(
+        val resolved: teikengstudio.xmpro.model.ResolvedAudio,
+        val fetchedAtMs: Long,
+    )
+    private val prefetchedResolved = ConcurrentHashMap<String, PrefetchedAudio>()
+    private var prefetchNextJob: Job? = null
+    private var prefetchCancel: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var lastPrefetchedTrackId: String? = null
+    @Volatile
+    private var appInForeground: Boolean = true
+
+    fun setAppInForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+        if (inForeground) {
+            val pos = playback.currentPosition()
+            if (pos != _position.value) _position.value = pos
+        }
+    }
+
     init {
         // Hand the stored preset to the service before anything plays.
         EffectBus.publish(
@@ -1495,6 +1514,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
         val request = ++playRequest
         resolvingPlayRequest = true
+        cancelPrefetch()
         viewModelScope.launch {
             try {
                 val quality = _state.value.quality
@@ -1514,7 +1534,27 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 // A newer tap already won; drop this result instead of overriding it.
                 if (request != playRequest) return@launch
                 val albumKey = played.albumKey.ifEmpty { track.albumKey }
-                val segment = ensureSkipSegment(albumKey)
+                val cachedSegment = skipSegmentCache[albumKey]
+                val needsSmartLookup = albumKey.isNotEmpty() &&
+                    cachedSegment == null &&
+                    albumKey !in skipSegmentMissing &&
+                    _state.value.skipTrimEnabled &&
+                    _state.value.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
+                val segment = if (cachedSegment != null) {
+                    cachedSegment
+                } else if (needsSmartLookup) {
+                    kotlinx.coroutines.withTimeoutOrNull(800L) { ensureSkipSegment(albumKey) }
+                } else {
+                    null
+                }
+                if (segment == null && albumKey.isNotEmpty() && albumKey !in skipSegmentMissing) {
+                    viewModelScope.launch {
+                        val fetched = ensureSkipSegment(albumKey)
+                        if (_state.value.playing?.albumKey == albumKey) {
+                            applyRecommendedSkipState(albumKey, fetched)
+                        }
+                    }
+                }
                 applyRecommendedSkipState(albumKey, segment)
                 val startAt = if (resumePositionMs > 0) {
                     resumePositionMs
@@ -1584,9 +1624,15 @@ class MainViewModel(private val context: Context, private val container: AppCont
         quality: String,
         request: Int,
     ): teikengstudio.xmpro.model.ResolvedAudio? {
+        val dataSaver = container.isCellularNetwork()
+        val cacheKey = prefetchCacheKey(trackNumber, quality, dataSaver)
+        val cached = prefetchedResolved.remove(cacheKey)
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < PREFETCH_TTL_MS) {
+            android.util.Log.i("XMProPower", "prefetch resolve hit track=$trackNumber")
+            return cached.resolved
+        }
         var lastError: Exception? = null
         val delays = longArrayOf(0L, 1_000L, 2_500L)
-        val dataSaver = container.isCellularNetwork()
         for (waitMs in delays) {
             if (waitMs > 0) delay(waitMs)
             if (request != playRequest) return null
@@ -1601,6 +1647,59 @@ class MainViewModel(private val context: Context, private val container: AppCont
             }
         }
         throw lastError ?: java.io.IOException("resolve failed")
+    }
+
+    private fun prefetchCacheKey(trackNumber: String, quality: String, dataSaver: Boolean): String =
+        "$trackNumber|$quality|$dataSaver|${container.activeAccount.orEmpty()}"
+
+    private fun cancelPrefetch() {
+        prefetchCancel?.set(true)
+        prefetchCancel = null
+        prefetchNextJob?.cancel()
+        prefetchNextJob = null
+    }
+
+    private fun maybePrefetchNext(current: UiState, positionMs: Long, durationMs: Long) {
+        if (resolvingPlayRequest || !current.isPlaying) return
+        val shouldTrigger = positionMs >= 15_000L || (durationMs > 0L && durationMs - positionMs <= 90_000L)
+        if (!shouldTrigger) return
+        val (list, base) = activeQueueAndIndex(current)
+        val nextTrack = list.getOrNull(base + 1) ?: return
+        if (lastPrefetchedTrackId == nextTrack.id) return
+        if (container.downloads.localFile(nextTrack.id) != null) {
+            lastPrefetchedTrackId = nextTrack.id
+            return
+        }
+        lastPrefetchedTrackId = nextTrack.id
+        val quality = current.quality
+        val dataSaver = container.isCellularNetwork()
+        val key = prefetchCacheKey(nextTrack.number, quality, dataSaver)
+        val existing = prefetchedResolved[key]
+        if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs < PREFETCH_TTL_MS) {
+            return
+        }
+        cancelPrefetch()
+        val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        prefetchCancel = cancelFlag
+        prefetchNextJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val resolved = container.client(container.activeAccount)
+                    .resolve(nextTrack.number, quality, preferDataSaver = dataSaver)
+                if (cancelFlag.get()) return@launch
+                prefetchedResolved[key] = PrefetchedAudio(resolved, System.currentTimeMillis())
+                while (prefetchedResolved.size > 6) {
+                    val oldest = prefetchedResolved.entries.minByOrNull { it.value.fetchedAtMs }?.key ?: break
+                    prefetchedResolved.remove(oldest)
+                }
+                val audioCacheKey = "track_${resolved.track.id}_${resolved.actualQuality.ifEmpty { quality }}"
+                teikengstudio.xmpro.player.AudioCache.prefetch(
+                    context = context,
+                    url = resolved.url,
+                    cacheKey = audioCacheKey,
+                    cancel = cancelFlag,
+                )
+            }
+        }
     }
 
     /** Plays the currently opened album from [track]'s position. */
@@ -2039,6 +2138,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * recorded nothing at all.
      */
     fun onAppBackgrounded() {
+        setAppInForeground(false)
         if (sessionTrack == null) return
         syncProgress()
     }
@@ -2066,6 +2166,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     /** Reloads the cloud history after the app returns to the foreground. */
     fun onAppForegrounded() {
+        setAppInForeground(true)
         viewModelScope.launch(Dispatchers.IO) { container.resetConnections() }
         refreshHistory()
         autoCheckUpdateSoon()
@@ -2973,13 +3074,17 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         playback.toggle()
                     }
                 }
-                sinceSync += 500
+                maybePrefetchNext(current, position, duration)
+                val nearOutro = outro > 0 && duration > outro + 2000L && (duration - outro - position) <= 15_000L
+                val nearSleep = current.sleepAtMillis != null && (current.sleepAtMillis - now) <= 15_000L
+                val tickMs = if (appInForeground || nearOutro || nearSleep) 500L else 5_000L
+                sinceSync += tickMs.toInt()
                 if (sinceSync >= 60_000) {
                     sinceSync = 0
                     syncProgress()
                     persistSession(position)
                 }
-                delay(500)
+                delay(tickMs)
             }
         }
     }
@@ -3531,9 +3636,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
         /** Pages fetched per round when growing the queue. */
         private const val QUEUE_PAGE_FETCH = 3
+        /** Prefetched resolved URLs stay valid for 15 minutes before re-resolving. */
+        private const val PREFETCH_TTL_MS = 15 * 60 * 1000L
     }
 
     override fun onCleared() {
+        cancelPrefetch()
         ticker?.cancel()
         login.clear()
         super.onCleared()

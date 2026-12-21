@@ -39,9 +39,14 @@ class XmlyClient(
 ) : QuotaSource {
     val identity: String = credentials?.identity ?: ANONYMOUS
     private val albums = LinkedHashMap<String, Album>()
+    private val albumDetails = object : LinkedHashMap<String, Map<String, Any?>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Map<String, Any?>>?): Boolean = size > 256
+    }
     private val metadata = object : LinkedHashMap<String, Track>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Track>?): Boolean = size > 512
     }
+    @Volatile
+    private var cachedQuota: Pair<Quota, Instant>? = null
 
     /** Unauthenticated mobile GET used by the public index endpoints. */
     fun getMobile(path: String, query: Map<String, String> = emptyMap()): JSONObject =
@@ -390,6 +395,9 @@ class XmlyClient(
      * the title, anchor and intro come from the detail endpoint.
      */
     private fun albumDetail(album: String): Map<String, Any?> {
+        synchronized(albumDetails) {
+            albumDetails[album]?.let { return it }
+        }
         val payload = runCatching {
             http.get(
                 mobile,
@@ -409,6 +417,11 @@ class XmlyClient(
         }
         // `title` is the detail endpoint's name for the album title.
         (plain["title"] as? String)?.let { if (it.isNotEmpty()) plain["albumTitle"] = it }
+        if (plain.isNotEmpty()) {
+            synchronized(albumDetails) {
+                albumDetails[album] = plain
+            }
+        }
         return plain
     }
 
@@ -552,19 +565,33 @@ class XmlyClient(
             throw XmlyException("invalid_quality", "音质设置无效", definitive = true)
         }
         val id = xmlyIdentifier(number)
-        var info = trackInfoMap(id)
+        val usableCached = if (credentials != null) freshUsableQuota() else null
+        var info: Map<String, Any?>? = null
         var requiresReward = false
-        if (info["isPaid"] != false && info["isAuthorized"] != true) {
-            val account = credentials
-                ?: throw XmlyException("login_required", "请先导入极速版登录信息", definitive = true)
-            val current = activity("config", null)
-            if (!current.newDevice && current.remainingSeconds <= 0) {
-                throw XmlyException("insufficient_quota", "听时不足，请前往官方 App 获取听时", definitive = true)
+        if (usableCached != null) {
+            val fast = runCatching { trackInfoMap(id, usableCached) }.getOrNull()
+            if (fast != null) {
+                info = fast
+                requiresReward = fast["isPaid"] != false && fast["isAuthorized"] != true
+            } else {
+                // Cached quota may have gone stale on the server; fall back to fresh probe.
+                cachedQuota = null
             }
-            requiresReward = true
-            info = trackInfoMap(id, current)
-            if (info["isPaid"] == false || info["isAuthorized"] == true) requiresReward = false
-            if (account.uid.isEmpty()) throw XmlyException("login_required", "请先登录", definitive = true)
+        }
+        if (info == null) {
+            info = trackInfoMap(id)
+            if (info["isPaid"] != false && info["isAuthorized"] != true) {
+                val account = credentials
+                    ?: throw XmlyException("login_required", "请先导入极速版登录信息", definitive = true)
+                val current = freshUsableQuota() ?: activity("config", null)
+                if (!current.newDevice && current.remainingSeconds <= 0) {
+                    throw XmlyException("insufficient_quota", "听时不足，请前往官方 App 获取听时", definitive = true)
+                }
+                requiresReward = true
+                info = trackInfoMap(id, current)
+                if (info["isPaid"] == false || info["isAuthorized"] == true) requiresReward = false
+                if (account.uid.isEmpty()) throw XmlyException("login_required", "请先登录", definitive = true)
+            }
         }
         if (info["isPreview"] == true || info["isTrial"] == true) {
             throw XmlyException("preview_only", "仅获得试听音频，不能下载完整声音", definitive = true)
@@ -804,7 +831,18 @@ class XmlyClient(
         }
         val remaining = if (newDevice && !data.has("availableListenDuration")) 0 else decode("availableListenDuration").toIntOrNull()
         if (remaining == null || remaining < 0) throw XmlyException("invalid_quota", "听时余额无效")
-        return Quota(remaining, newDevice, clock())
+        val now = clock()
+        return Quota(remaining, newDevice, now).also { q ->
+            cachedQuota = q to now
+        }
+    }
+
+    private fun freshUsableQuota(): Quota? {
+        val pair = cachedQuota ?: return null
+        val (quota, observedAt) = pair
+        val ageMs = java.time.Duration.between(observedAt, clock()).toMillis()
+        if (ageMs < 0 || ageMs >= QUOTA_CACHE_TTL_MS) return null
+        return if (quota.newDevice || quota.remainingSeconds > 0) quota else null
     }
 
     // ------------------------------------------------------------------ helpers
@@ -944,6 +982,7 @@ class XmlyClient(
                 "channel=and-d10; impl=com.ximalaya.ting.android; appid=1463"
         val QUALITIES = listOf("m4a_128", "m4a_64", "mp3_64", "mp3_32", "m4a_24")
         val CELLULAR_AUTO_QUALITIES = listOf("m4a_64", "mp3_64", "m4a_128", "mp3_32", "m4a_24")
+        private const val QUOTA_CACHE_TTL_MS = 3 * 60 * 1000L
     }
 }
 

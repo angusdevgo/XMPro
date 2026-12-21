@@ -480,7 +480,7 @@ class PlaybackService : MediaSessionService() {
     private fun syncOffloadMode(exo: ExoPlayer) {
         val effect = EffectBus.state.value
         val dspNeeded = (effect.preset != EffectPreset.Off && effect.strength > 0) ||
-            effect.volumeBoost > 0
+            (effect.volumeBoost > 0 && !effects.hardwareBoostActive)
         val skipSilenceNeeded = SmartSkip.isSilenceSkipEnabled
         val speedChanged = kotlin.math.abs(exo.playbackParameters.speed - 1f) > 0.01f
         val allowOffload = !dspNeeded && !skipSilenceNeeded && !speedChanged
@@ -503,7 +503,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         Log.i(
             "XMProPower",
-            "audioOffload=$allowOffload (dsp=$dspNeeded skip=$skipSilenceNeeded speed=${exo.playbackParameters.speed})",
+            "audioOffload=$allowOffload (dsp=$dspNeeded hwBoost=${effects.hardwareBoostActive} skip=$skipSilenceNeeded speed=${exo.playbackParameters.speed})",
         )
     }
 
@@ -572,6 +572,7 @@ class PlaybackService : MediaSessionService() {
             override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
                 this@PlaybackService.audioSessionId = audioSessionId
                 effects.apply(audioSessionId, EffectBus.state.value)
+                syncOffloadMode(exo)
             }
         })
         serviceScope.launch {

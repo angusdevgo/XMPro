@@ -269,4 +269,62 @@ class XmlyClientTest {
             assertFailsWith<XmlyException> { client(withAccount = true).track("101") }.code,
         )
     }
+
+    @Test
+    fun `resolve reuses cached quota for consecutive paid tracks`() {
+        val url64 = XmlyCrypto.encrypt("https://audio.xmcdn.com/paid64.m4a", XmlyCrypto.playKey).replace("\n", "")
+        val api = client(withAccount = true)
+
+        // First paid episode: unauthenticated probe -> quota config -> authorized baseInfo (3 requests).
+        server.enqueue(MockResponse().setBody(encryptedInfo("""{"trackId":101,"title":"第一集","duration":301,"isPaid":true}""")))
+        server.enqueue(MockResponse().setBody(quotaBody("3600", "false")))
+        server.enqueue(
+            MockResponse().setBody(
+                encryptedInfo("""{"trackId":101,"title":"第一集","duration":301,"isPaid":true,"playUrlList":[{"type":"m4a_64","url":"$url64"}]}"""),
+            ),
+        )
+        val first = api.resolve("101")
+        assertEquals("m4a_64", first.actualQuality)
+        assertEquals(true, first.requiresReward)
+
+        // Second paid episode reuses the cached quota in a single request (no extra probe or config).
+        server.enqueue(
+            MockResponse().setBody(
+                encryptedInfo("""{"trackId":102,"title":"第二集","duration":302,"isPaid":true,"playUrlList":[{"type":"m4a_64","url":"$url64"}]}"""),
+            ),
+        )
+        val second = api.resolve("102")
+        assertEquals("102", second.track.number)
+        assertEquals(true, second.requiresReward)
+        assertEquals(4, server.requestCount)
+        assertTrue(server.takeRequest().getHeader("Connection")?.lowercase() != "close")
+    }
+
+    @Test
+    fun `album caches detail metadata across pages`() {
+        val api = client()
+        // Page 1 fetches track list + album detail (2 requests).
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ret":0,"data":{"totalCount":2,"pageId":1,"pageSize":1,"list":[{"trackId":101,"albumId":500,"title":"第一集","duration":100}]}}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ret":0,"data":{"album":{"albumId":500,"title":"测试专辑"},"user":{"nickname":"主播A"}}}""",
+            ),
+        )
+        val page1 = api.album("500", page = 1, pageSize = 1)
+        assertEquals("测试专辑", page1.album.title)
+
+        // Page 2 reuses cached album detail (only 1 request).
+        server.enqueue(
+            MockResponse().setBody(
+                """{"ret":0,"data":{"totalCount":2,"pageId":2,"pageSize":1,"list":[{"trackId":102,"albumId":500,"title":"第二集","duration":120}]}}""",
+            ),
+        )
+        val page2 = api.album("500", page = 2, pageSize = 1)
+        assertEquals("测试专辑", page2.album.title)
+        assertEquals(3, server.requestCount)
+    }
 }

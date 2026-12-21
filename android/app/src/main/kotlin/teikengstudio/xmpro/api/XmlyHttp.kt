@@ -6,6 +6,8 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,6 +31,13 @@ class XmlyHttp(
     private val searchOrigin: String = SEARCH_ORIGIN,
 ) {
     private val cooldowns = ConcurrentHashMap<String, Instant>()
+    private val redirectClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     class Outcome(val status: Int, val body: String, val url: String, val retryAfter: String? = null)
 
@@ -65,11 +74,6 @@ class XmlyHttp(
      */
     fun followRedirect(url: String): String {
         var current = url
-        val plain = client.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .build()
         repeat(4) {
             val request = Request.Builder()
                 .url(current)
@@ -77,7 +81,7 @@ class XmlyHttp(
                 .header("Accept", "*/*")
                 .build()
             try {
-                plain.newCall(request).execute().use { response ->
+                redirectClient.newCall(request).execute().use { response ->
                     response.body?.close()
                     if (response.code !in 300..399) return current
                     val location = response.header("Location") ?: return current
@@ -218,7 +222,6 @@ class XmlyHttp(
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("Connection", "close")
         headers.forEach { (key, value) -> builder.header(key, value) }
         credentials?.let { builder.header("Cookie", it.cookie) }
         if (signed) {
@@ -382,16 +385,32 @@ class XmlyHttp(
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         private const val MAX_ATTEMPTS = 3
 
+        private val sharedPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
             .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(Duration.ofSeconds(8))
-            .readTimeout(Duration.ofSeconds(12))
-            .writeTimeout(Duration.ofSeconds(12))
-            .callTimeout(Duration.ofSeconds(15))
+            .connectTimeout(Duration.ofSeconds(12))
+            .readTimeout(Duration.ofSeconds(15))
+            .writeTimeout(Duration.ofSeconds(15))
+            .callTimeout(Duration.ofSeconds(25))
             .pingInterval(Duration.ofSeconds(30))
             .build()
+
+        /** Shared OkHttp client for CDN audio streaming and prefetching. */
+        val streamClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectionPool(sharedPool)
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(Duration.ofSeconds(12))
+                .readTimeout(Duration.ofSeconds(20))
+                .writeTimeout(Duration.ofSeconds(15))
+                .build()
+        }
 
         /** Parses a Retry-After header value as seconds or an HTTP date. */
         fun retryAfter(value: String?): Duration? {

@@ -27,6 +27,9 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var desiredState: EffectState = EffectState()
 
+    @Volatile
+    private var bypassVolumeBoost: Boolean = false
+
     private var appliedPreset: EffectPreset = EffectPreset.Off
     private var appliedStrength: Int = -1
     private var appliedVolumeBoost: Int = -1
@@ -100,6 +103,10 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         desiredState = state
     }
 
+    fun setBypassVolumeBoost(bypass: Boolean) {
+        bypassVolumeBoost = bypass
+    }
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
             return AudioProcessor.AudioFormat.NOT_SET
@@ -129,7 +136,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         out.order(ByteOrder.LITTLE_ENDIAN)
 
         val effectActive = state.preset != EffectPreset.Off && state.strength > 0
-        val boostLevel = state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
+        val boostLevel = if (bypassVolumeBoost && !effectActive) 0 else state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
         if (!effectActive && boostLevel <= 0) {
             out.put(inputBuffer)
             out.flip()
@@ -156,7 +163,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         allocateDelayLines(sampleRate)
         val state = desiredState
         val effectActive = state.preset != EffectPreset.Off && state.strength > 0
-        val boostLevel = state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
+        val boostLevel = if (bypassVolumeBoost && !effectActive) 0 else state.volumeBoost.coerceIn(0, MAX_VOLUME_BOOST)
         if (!effectActive && boostLevel <= 0) {
             return samples.copyOf()
         }
