@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,10 +37,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -104,23 +104,24 @@ fun AlbumScreen(
             coverUrl = heroCover,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(310.dp),
-            topAlpha = 0.56f,
-            midAlpha = 0.86f,
+                .height(280.dp),
+            topAlpha = 0.68f,
+            midAlpha = 0.92f,
         )
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
+                    .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    onClick = onBack,
-                )
-                Spacer(Modifier.width(6.dp))
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     album?.title ?: "专辑详情",
                     style = MaterialTheme.typography.titleMedium,
@@ -130,25 +131,19 @@ fun AlbumScreen(
                     modifier = Modifier.weight(1f),
                 )
                 if (album != null) {
-                    Row(
-                        modifier = Modifier
-                            .glassDock(radius = 20.dp, frosted = true, elevation = 4.dp)
-                            .clickable { onOpenComments(album.id) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    TextButton(
+                        onClick = { onOpenComments(album.id) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Icon(
                             Icons.Filled.ChatBubbleOutline,
                             contentDescription = "全书评论",
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp),
                         )
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             "书评",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
@@ -338,34 +333,24 @@ fun AlbumScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                            .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .width(4.dp)
-                                .height(15.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             "剧集列表",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "(共 ${page.total.coerceAtLeast(page.tracks.size)} 集)",
-                            style = MaterialTheme.typography.labelMedium,
+                            "共 ${page.total.coerceAtLeast(page.tracks.size)} 集",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.weight(1f))
-                        // Long serials page 200 at a time; the range picker both
-                        // filters and fetches so 900..1000 is reachable.
                         Surface(
                             onClick = { rangeSheet = true },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Row(
@@ -385,7 +370,7 @@ fun AlbumScreen(
                                     } else {
                                         "选集区间"
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                 )
@@ -394,23 +379,27 @@ fun AlbumScreen(
                     }
                 }
 
-                items(window, key = { track -> track.id }) { track ->
+                itemsIndexed(window, key = { _, track -> track.id }) { idx, track ->
                     val active = state.playing?.id == track.id
                     val order = track.orderNo ?: (page.tracks.indexOf(track) + 1)
-                    Surface(
-                        onClick = { onPlay(track) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (active) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                    ) {
+                    Column(Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (active) 10.dp else 0.dp)
+                                .clip(RoundedCornerShape(if (active) 12.dp else 0.dp))
+                                .background(
+                                    if (active) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                                    } else {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    },
+                                )
+                                .clickable { onPlay(track) }
+                                .padding(
+                                    horizontal = if (active) 8.dp else 18.dp,
+                                    vertical = 11.dp,
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -422,13 +411,13 @@ fun AlbumScreen(
                                         Icons.Filled.GraphicEq,
                                         contentDescription = "正在播放",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 } else {
                                     Text(
                                         "%02d".format(order),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
                                     )
@@ -442,7 +431,7 @@ fun AlbumScreen(
                                 Text(
                                     track.title.ifEmpty { track.number },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (active) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -453,7 +442,7 @@ fun AlbumScreen(
                                 )
                                 Text(
                                     formatDuration(track.duration),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
@@ -476,17 +465,13 @@ fun AlbumScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                            Spacer(Modifier.width(4.dp))
-                            FilledTonalIconButton(
-                                onClick = { onPlay(track) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    Icons.Filled.PlayArrow,
-                                    contentDescription = "播放",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                        }
+                        if (!active && idx < window.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 62.dp, end = 16.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
                         }
                     }
                 }
@@ -524,7 +509,7 @@ fun AlbumScreen(
 
             if (rangeSheet) {
                 val total = page.total.coerceAtLeast(page.tracks.size)
-                FloatingModalSheet(
+                AppBottomSheet(
                     onDismissRequest = { rangeSheet = false },
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 ) {

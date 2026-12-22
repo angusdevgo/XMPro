@@ -7,9 +7,21 @@ class EffectPresetTest {
 
     @Test
     fun `known ids round trip`() {
+        assertEquals(8, EffectPreset.entries.size)
         for (preset in EffectPreset.entries) {
             assertEquals(preset, EffectPreset.of(preset.id))
         }
+    }
+
+    @Test
+    fun `legacy preset ids map to closest curated preset`() {
+        assertEquals(EffectPreset.Surround, EffectPreset.of("cinema"))
+        assertEquals(EffectPreset.Surround, EffectPreset.of("valley"))
+        assertEquals(EffectPreset.Vocal, EffectPreset.of("pure_vocal"))
+        assertEquals(EffectPreset.Vocal, EffectPreset.of("library"))
+        assertEquals(EffectPreset.Sleep, EffectPreset.of("vinyl"))
+        assertEquals(EffectPreset.Sleep, EffectPreset.of("tape"))
+        assertEquals(EffectPreset.Bass, EffectPreset.of("suspense"))
     }
 
     @Test

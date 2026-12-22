@@ -68,7 +68,7 @@ fun FloatingBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
-                .glassDock(radius = 29.dp, frosted = true),
+                .dockSurface(radius = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, item ->

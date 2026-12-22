@@ -659,6 +659,7 @@ class XmlyClient(
             track = track,
             actualQuality = chosen,
             accountIdentity = identity,
+            availableQualities = QUALITIES.filter { candidates.containsKey(it) },
         )
     }
 

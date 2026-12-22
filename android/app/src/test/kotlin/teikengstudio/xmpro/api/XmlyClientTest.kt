@@ -285,6 +285,7 @@ class XmlyClientTest {
         )
         val first = api.resolve("101")
         assertEquals("m4a_64", first.actualQuality)
+        assertEquals(listOf("m4a_64"), first.availableQualities)
         assertEquals(true, first.requiresReward)
 
         // Second paid episode reuses the cached quota in a single request (no extra probe or config).

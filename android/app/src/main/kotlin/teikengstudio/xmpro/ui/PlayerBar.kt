@@ -82,7 +82,7 @@ fun PlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(58.dp)
-                .glassDock(radius = 29.dp, frosted = true)
+                .dockSurface(radius = 22.dp)
                 .clickable(onClick = onOpenPlayer)
                 .pointerInput(state.playing?.id) {
                     detectHorizontalDragGestures(

@@ -422,6 +422,7 @@ fun ShellScreen(
                     onSkip = viewModel::skipBy,
                     onSeek = viewModel::seekTo,
                     onSpeedChange = viewModel::setSpeed,
+                    onQuality = { quality -> viewModel.setQuality(quality, applyImmediately = true) },
                     onEffect = viewModel::setEffect,
                     onEffectStrength = viewModel::setEffectStrength,
                     onVolumeBoost = viewModel::setVolumeBoost,

@@ -16,11 +16,10 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Software PCM DSP processor modeled after Ximalaya's HiSound audio pipeline:
- * multi-band biquad EQ, HiBass, Mid/Side vocal isolation & stereo widener,
- * Haas spatializer, tunable 4-line FDN reverb, adaptive noise gate, high-band
- * harmonic exciter, RMS dynamic compressor, binaural alpha wave, and subtle
- * analog textures (vinyl / tape / cafe).
+ * Lightweight software PCM DSP processor for curated listening presets:
+ * multi-band biquad EQ, adaptive noise gate, RMS dynamic leveler,
+ * Mid/Side + Haas spatializer with 4-line FDN room reverb, warm saturation,
+ * and adaptive peak/soft-clip limiter for extra volume boost.
  */
 class HiSoundAudioProcessor : BaseAudioProcessor() {
 
@@ -39,9 +38,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     // Up to 4 cascaded biquad filters per channel (L=0, R=1).
     private val filters = Array(4) { BiquadFilter() }
     private var activeFilterCount = 0
-
-    // Dedicated high-pass filter for harmonic exciter (智能修复).
-    private val exciterHpf = BiquadFilter()
 
     // Stereo Haas / decorrelation short delay (~11ms).
     private var haasBuf = FloatArray(1)
@@ -74,14 +70,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     private var boostPeakEnv = 0.85f
     private var boostGain = 1f
 
-    // Binaural 10Hz alpha wave oscillators (200Hz L / 210Hz R).
-    private var alphaPhaseL = 0.0
-    private var alphaPhaseR = 0.0
-
-    // Fast deterministic xorshift32 PRNG + brown-noise state for analog ambience.
-    private var rngState = 0x12345678
-    private var brownState = 0f
-
     // Preset DSP parameters.
     private var stereoWidth = 1f
     private var haasMix = 0f
@@ -93,11 +81,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     private var makeupGain = 1f
     private var loudnessAmount = 0f
     private var denoiseAmount = 0f
-    private var exciterAmount = 0f
-    private var alphaWaveMix = 0f
-    private var vinylCrackle = 0f
-    private var tapeHiss = 0f
-    private var cafeNoise = 0f
 
     fun updateState(state: EffectState) {
         desiredState = state
@@ -183,15 +166,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         return result
     }
 
-    private fun nextNoise(): Float {
-        var x = rngState
-        x = x xor (x shl 13)
-        x = x xor (x ushr 17)
-        x = x xor (x shl 5)
-        rngState = x
-        return (x ushr 8) * (2f / 16777216f) - 1f
-    }
-
     private fun processPcm16(input: ByteBuffer, output: ByteBuffer, byteCount: Int) {
         val frameBytes = channelCount * 2
         val frames = byteCount / frameBytes
@@ -199,13 +173,10 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         val scaleOut = 32767f
         val filterCount = activeFilterCount
         val useDenoise = denoiseAmount > 0.001f
-        val useExciter = exciterAmount > 0.001f
         val useSpatial = haasMix > 0.001f || abs(stereoWidth - 1f) > 0.001f
         val useReverb = reverbWet > 0.001f
         val useWarmth = warmthDrive > 0.001f
         val useLoudness = loudnessAmount > 0.001f
-        val useAlpha = alphaWaveMix > 0.0001f
-        val useTexture = vinylCrackle > 0.0001f || tapeHiss > 0.0001f || cafeNoise > 0.0001f
         val gain = makeupGain * boostGain
         val useBoostLimiter = boostGain > 1.001f
         val hLen = haasBuf.size
@@ -218,8 +189,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         val dampPrev = reverbDamp
         val wet = reverbWet
         val dry = 1f - wet * 0.35f
-        val alphaStepL = 2.0 * PI * 200.0 / sampleRate
-        val alphaStepR = 2.0 * PI * 210.0 / sampleRate
 
         for (f in 0 until frames) {
             var left: Float
@@ -259,21 +228,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 right = if (channelCount == 2) bq.processRight(right) else left
             }
 
-            // 3. High-frequency harmonic exciter (智能修复)
-            if (useExciter) {
-                val hiL = exciterHpf.processLeft(left)
-                val harmL = tanh((hiL * 2.8f).toDouble()).toFloat() - hiL * 0.4f
-                left += harmL * exciterAmount
-                if (channelCount == 2) {
-                    val hiR = exciterHpf.processRight(right)
-                    val harmR = tanh((hiR * 2.8f).toDouble()).toFloat() - hiR * 0.4f
-                    right += harmR * exciterAmount
-                } else {
-                    right = left
-                }
-            }
-
-            // 4. Warmth / soft harmonic saturation (HiBass / Vinyl / Tape) with unity small-signal gain
+            // 3. Warmth / soft harmonic saturation (Bass) with unity small-signal gain
             if (useWarmth) {
                 val drv = 1f + warmthDrive
                 val inv = 1f / drv
@@ -352,40 +307,7 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 right *= currentGain
             }
 
-            // 8. Binaural 10Hz Alpha Brainwave carrier (α脑波)
-            if (useAlpha) {
-                val toneL = sin(alphaPhaseL).toFloat() * alphaWaveMix
-                val toneR = sin(alphaPhaseR).toFloat() * alphaWaveMix
-                alphaPhaseL += alphaStepL
-                alphaPhaseR += alphaStepR
-                if (alphaPhaseL > 2.0 * PI) alphaPhaseL -= 2.0 * PI
-                if (alphaPhaseR > 2.0 * PI) alphaPhaseR -= 2.0 * PI
-                left += toneL
-                right += if (channelCount == 2) toneR else toneL
-            }
-
-            // 9. Subtle analog texture (黑胶 / 磁带 / 咖啡馆)
-            if (useTexture) {
-                val n = nextNoise()
-                if (tapeHiss > 0.0001f) {
-                    val hiss = n * tapeHiss
-                    left += hiss
-                    right += hiss
-                }
-                if (cafeNoise > 0.0001f) {
-                    brownState = (brownState * 0.985f + n * 0.08f).coerceIn(-1f, 1f)
-                    val bed = brownState * cafeNoise
-                    left += bed
-                    right += bed
-                }
-                if (vinylCrackle > 0.0001f && n > 0.9985f) {
-                    val pop = (n - 0.9985f) * 180f * vinylCrackle
-                    left += pop
-                    right += pop * 0.7f
-                }
-            }
-
-            // 10. Makeup gain + volume boost adaptive peak limiter + smooth soft-clip limiter
+            // 7. Makeup gain + volume boost adaptive peak limiter + smooth soft-clip limiter
             var outL = left * gain
             var outR = right * gain
             if (useBoostLimiter) {
@@ -442,72 +364,9 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         makeupGain = 1f
         loudnessAmount = 0f
         denoiseAmount = 0f
-        exciterAmount = 0f
-        alphaWaveMix = 0f
-        vinylCrackle = 0f
-        tapeHiss = 0f
-        cafeNoise = 0f
 
         when (preset) {
             EffectPreset.Off -> Unit
-
-            EffectPreset.Sleep -> {
-                // 助眠音效: soft warm low-mids, rolled-off sharp highs, gentle leveling
-                filters[0].setLowShelf(fs, 160.0, 0.707, 4.0 * level)
-                filters[1].setPeaking(fs, 2800.0, 0.9, -3.5 * level)
-                filters[2].setHighShelf(fs, 4200.0, 0.707, -8.5 * level)
-                activeFilterCount = 3
-                loudnessAmount = 0.45f * level
-                makeupGain = 1f - 0.06f * level
-            }
-
-            EffectPreset.Cinema -> {
-                // 剧院混响: wide hall FDN reverb + clear dialogue + punchy bass
-                filters[0].setLowShelf(fs, 90.0, 0.75, 6.0 * level)
-                filters[1].setPeaking(fs, 2200.0, 1.2, 4.0 * level)
-                filters[2].setHighShelf(fs, 7500.0, 0.707, 2.5 * level)
-                activeFilterCount = 3
-                stereoWidth = 1f + 0.95f * level
-                haasMix = 0.18f * level
-                reverbScale = 0.62f
-                reverbWet = 0.36f * level
-                reverbDecay = 0.58f
-                reverbDamp = 0.30f
-            }
-
-            EffectPreset.Denoise -> {
-                // 智能降噪: rumble HPF + hiss LPF + adaptive soft noise gate
-                filters[0].setHighPass(fs, 95.0, 0.707)
-                filters[1].setPeaking(fs, 2400.0, 1.0, 2.5 * level)
-                filters[2].setLowPass(fs, 9500.0 - 2500.0 * level, 0.707)
-                activeFilterCount = 3
-                denoiseAmount = 0.95f * level
-            }
-
-            EffectPreset.Valley -> {
-                // 山谷混响: long open-air FDN delay lines + deep airy tail
-                filters[0].setHighPass(fs, 120.0, 0.707)
-                filters[1].setHighShelf(fs, 5000.0, 0.707, 2.0 * level)
-                activeFilterCount = 2
-                stereoWidth = 1f + 1.1f * level
-                reverbScale = 1.0f
-                reverbWet = 0.48f * level
-                reverbDecay = 0.74f
-                reverbDamp = 0.18f
-            }
-
-            EffectPreset.Surround -> {
-                // 环绕立体声: Mid/Side width + Haas decorrelation + subtle room
-                filters[0].setLowShelf(fs, 110.0, 0.707, 3.0 * level)
-                filters[1].setHighShelf(fs, 6500.0, 0.707, 3.2 * level)
-                activeFilterCount = 2
-                stereoWidth = 1f + 1.35f * level
-                haasMix = 0.25f * level
-                reverbScale = 0.48f
-                reverbWet = 0.24f * level
-                reverbDecay = 0.46f
-                reverbDamp = 0.26f
-            }
 
             EffectPreset.Vocal -> {
                 // 清澈人声: remove boominess, lift vocal presence & articulation
@@ -520,37 +379,13 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 makeupGain = 1f + 0.18f * level
             }
 
-            EffectPreset.FastPace -> {
-                // 快节奏: silence skipping via SmartSkip + crisp voice focus
-                filters[0].setHighPass(fs, 100.0, 0.707)
-                filters[1].setPeaking(fs, 2500.0, 1.1, 4.0 * level)
-                activeFilterCount = 2
-                makeupGain = 1f + 0.08f * level
-            }
-
-            EffectPreset.Restore -> {
-                // 智能修复: harmonic exciter + air shelf to restore compressed highs
-                filters[0].setHighPass(fs, 65.0, 0.707)
-                filters[1].setPeaking(fs, 3200.0, 0.9, 3.5 * level)
-                filters[2].setHighShelf(fs, 6500.0, 0.707, 6.5 * level)
+            EffectPreset.Denoise -> {
+                // 智能降噪: rumble HPF + hiss LPF + adaptive soft noise gate
+                filters[0].setHighPass(fs, 95.0, 0.707)
+                filters[1].setPeaking(fs, 2400.0, 1.0, 2.5 * level)
+                filters[2].setLowPass(fs, 9500.0 - 2500.0 * level, 0.707)
                 activeFilterCount = 3
-                exciterHpf.setHighPass(fs, 3200.0, 0.707)
-                exciterAmount = 0.45f * level
-                makeupGain = 1f + 0.08f * level
-            }
-
-            EffectPreset.Live -> {
-                // 现场环绕: energetic concert space + punchy lows + bright reflections
-                filters[0].setLowShelf(fs, 100.0, 0.707, 5.5 * level)
-                filters[1].setPeaking(fs, 1800.0, 1.0, 3.0 * level)
-                filters[2].setHighShelf(fs, 7000.0, 0.707, 4.0 * level)
-                activeFilterCount = 3
-                stereoWidth = 1f + 1.2f * level
-                haasMix = 0.22f * level
-                reverbScale = 0.72f
-                reverbWet = 0.34f * level
-                reverbDecay = 0.56f
-                reverbDamp = 0.20f
+                denoiseAmount = 0.95f * level
             }
 
             EffectPreset.Loudness -> {
@@ -562,19 +397,39 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 makeupGain = 1f + 0.12f * level
             }
 
-            EffectPreset.PureVocal -> {
-                // 人声独享: isolate center channel (attenuate side BGM) + speech bandpass focus
-                filters[0].setHighPass(fs, 170.0, 0.707)
-                filters[1].setPeaking(fs, 2200.0, 0.9, 6.5 * level)
-                filters[2].setLowPass(fs, 6800.0, 0.707)
+            EffectPreset.FastPace -> {
+                // 快节奏: silence skipping via SmartSkip + crisp voice focus
+                filters[0].setHighPass(fs, 100.0, 0.707)
+                filters[1].setPeaking(fs, 2500.0, 1.1, 4.0 * level)
+                activeFilterCount = 2
+                makeupGain = 1f + 0.08f * level
+            }
+
+            EffectPreset.Sleep -> {
+                // 柔和助眠: soft warm low-mids, rolled-off sharp highs, gentle leveling
+                filters[0].setLowShelf(fs, 160.0, 0.707, 4.0 * level)
+                filters[1].setPeaking(fs, 2800.0, 0.9, -3.5 * level)
+                filters[2].setHighShelf(fs, 4200.0, 0.707, -8.5 * level)
                 activeFilterCount = 3
-                stereoWidth = 1f - 0.85f * level
-                denoiseAmount = 0.35f * level
-                makeupGain = 1f + 0.15f * level
+                loudnessAmount = 0.45f * level
+                makeupGain = 1f - 0.06f * level
+            }
+
+            EffectPreset.Surround -> {
+                // 环绕声场: Mid/Side width + Haas decorrelation + subtle room
+                filters[0].setLowShelf(fs, 110.0, 0.707, 3.0 * level)
+                filters[1].setHighShelf(fs, 6500.0, 0.707, 3.2 * level)
+                activeFilterCount = 2
+                stereoWidth = 1f + 1.35f * level
+                haasMix = 0.25f * level
+                reverbScale = 0.52f
+                reverbWet = 0.26f * level
+                reverbDecay = 0.48f
+                reverbDamp = 0.26f
             }
 
             EffectPreset.Bass -> {
-                // 超重低音 (HiBass): deep low shelf + warm harmonic body
+                // 低音增强: deep low shelf + warm harmonic body
                 filters[0].setLowShelf(fs, 85.0, 0.75, 11.5 * level)
                 filters[1].setPeaking(fs, 165.0, 1.0, 4.5 * level)
                 filters[2].setHighShelf(fs, 5000.0, 0.707, -2.5 * level)
@@ -582,107 +437,11 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
                 warmthDrive = 0.45f * level
                 makeupGain = 1f - 0.08f * level
             }
-
-            EffectPreset.Suspense -> {
-                // 恐怖悬疑: dark sub-rumble + scooped mid + eerie long cold reverb
-                filters[0].setLowShelf(fs, 85.0, 0.75, 8.0 * level)
-                filters[1].setPeaking(fs, 550.0, 0.9, -4.0 * level)
-                filters[2].setHighShelf(fs, 4800.0, 0.707, 4.5 * level)
-                activeFilterCount = 3
-                stereoWidth = 1f + 1.25f * level
-                haasMix = 0.24f * level
-                reverbScale = 0.88f
-                reverbWet = 0.42f * level
-                reverbDecay = 0.68f
-                reverbDamp = 0.14f
-            }
-
-            EffectPreset.Lyrical -> {
-                // 深沉抒情: intimate warm resonance + smooth presence for humanities/essays
-                filters[0].setLowShelf(fs, 140.0, 0.707, 4.5 * level)
-                filters[1].setPeaking(fs, 1600.0, 1.0, 2.5 * level)
-                filters[2].setHighShelf(fs, 5500.0, 0.707, -3.5 * level)
-                activeFilterCount = 3
-                reverbScale = 0.42f
-                reverbWet = 0.18f * level
-                reverbDecay = 0.42f
-                reverbDamp = 0.40f
-                warmthDrive = 0.25f * level
-            }
-
-            EffectPreset.AlphaWave -> {
-                // α脑波: soothing warm EQ + subtle 10Hz binaural beat (200Hz L / 210Hz R)
-                filters[0].setLowShelf(fs, 150.0, 0.707, 3.0 * level)
-                filters[1].setHighShelf(fs, 4500.0, 0.707, -5.5 * level)
-                activeFilterCount = 2
-                alphaWaveMix = 0.032f * level
-                reverbScale = 0.45f
-                reverbWet = 0.14f * level
-                reverbDecay = 0.40f
-            }
-
-            EffectPreset.Gallery -> {
-                // 艺术馆: bright reflective hall + airy clarity
-                filters[0].setHighPass(fs, 90.0, 0.707)
-                filters[1].setPeaking(fs, 3200.0, 1.0, 3.5 * level)
-                filters[2].setHighShelf(fs, 7000.0, 0.707, 3.5 * level)
-                activeFilterCount = 3
-                stereoWidth = 1f + 0.85f * level
-                reverbScale = 0.66f
-                reverbWet = 0.30f * level
-                reverbDecay = 0.54f
-                reverbDamp = 0.15f
-            }
-
-            EffectPreset.Cafe -> {
-                // 咖啡馆: cozy warm near-field room + gentle brown-noise cafe ambience
-                filters[0].setLowShelf(fs, 160.0, 0.707, 3.8 * level)
-                filters[1].setHighShelf(fs, 4500.0, 0.707, -3.5 * level)
-                activeFilterCount = 2
-                reverbScale = 0.36f
-                reverbWet = 0.16f * level
-                reverbDecay = 0.36f
-                reverbDamp = 0.44f
-                cafeNoise = 0.028f * level
-            }
-
-            EffectPreset.Library -> {
-                // 图书馆: intimate quiet near-ear speech + ultra-soft paper/air hush
-                filters[0].setHighPass(fs, 110.0, 0.707)
-                filters[1].setPeaking(fs, 2000.0, 1.0, 3.0 * level)
-                filters[2].setHighShelf(fs, 5000.0, 0.707, -4.0 * level)
-                activeFilterCount = 3
-                stereoWidth = 1f - 0.3f * level
-                denoiseAmount = 0.4f * level
-                cafeNoise = 0.012f * level
-            }
-
-            EffectPreset.Vinyl -> {
-                // 黑胶: warm mid-lows, silky rolled-off highs, analog saturation + subtle crackle
-                filters[0].setLowShelf(fs, 150.0, 0.707, 5.0 * level)
-                filters[1].setHighShelf(fs, 3200.0, 0.707, -9.0 * level)
-                activeFilterCount = 2
-                warmthDrive = 0.65f * level
-                vinylCrackle = 0.22f * level
-                makeupGain = 1f + 0.06f * level
-            }
-
-            EffectPreset.Tape -> {
-                // 磁带: classic cassette mid-band coloration + soft saturation + light tape hiss
-                filters[0].setHighPass(fs, 130.0, 0.707)
-                filters[1].setPeaking(fs, 1100.0, 0.85, 4.5 * level)
-                filters[2].setLowPass(fs, 6200.0 - 1500.0 * level, 0.707)
-                activeFilterCount = 3
-                warmthDrive = 0.80f * level
-                tapeHiss = 0.008f * level
-                makeupGain = 1f + 0.08f * level
-            }
         }
 
         updateReverbLengths()
         if (prevPreset != preset) {
             for (f in filters) f.resetState()
-            exciterHpf.resetState()
         }
     }
 
@@ -711,7 +470,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
 
     private fun resetDelayState() {
         for (f in filters) f.resetState()
-        exciterHpf.resetState()
         haasBuf.fill(0f)
         haasPos = 0
         revBuf0.fill(0f)
@@ -731,7 +489,6 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         gateEnv = 0.05f
         gateGain = 1f
         boostPeakEnv = 0.85f
-        brownState = 0f
     }
 
     /** Direct Form II Transposed stereo biquad filter (Audio EQ Cookbook). */

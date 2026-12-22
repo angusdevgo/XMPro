@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -312,14 +314,15 @@ private fun ShelfTab(
             }
         }
         items(books, key = { it.key }) { book ->
-            Surface(
-                onClick = { onOpen(book) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(book.cover, 56)
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(book) }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(book.cover, 54)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             book.title,
@@ -330,7 +333,7 @@ private fun ShelfTab(
                         )
                         Text(
                             "${book.done.size} 集 · ${formatBytes(book.bytes)}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 3.dp),
                         )
@@ -346,10 +349,15 @@ private fun ShelfTab(
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                )
             }
         }
     }
@@ -594,18 +602,16 @@ private fun DownloadRow(
     onResume: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Surface(
-        onClick = { if (task.state == DownloadState.DONE) onPlay() },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = task.state == DownloadState.DONE) { onPlay() }
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showAlbum) Cover(task.track.coverUrl, 52)
-            Column(Modifier.weight(1f).padding(start = if (showAlbum) 12.dp else 4.dp, end = 12.dp)) {
+            if (showAlbum) Cover(task.track.coverUrl, 50)
+            Column(Modifier.weight(1f).padding(start = if (showAlbum) 12.dp else 0.dp, end = 12.dp)) {
                 Text(
                     task.track.title.ifEmpty { task.track.number },
                     style = MaterialTheme.typography.bodyMedium,
@@ -624,7 +630,7 @@ private fun DownloadRow(
                             DownloadState.FAILED -> task.error ?: "下载失败"
                         },
                     ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (task.state == DownloadState.FAILED) {
                         MaterialTheme.colorScheme.error
                     } else {
@@ -640,7 +646,7 @@ private fun DownloadRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .height(4.dp)
+                            .height(2.5.dp)
                             .clip(CircleShape),
                     )
                 }
@@ -650,6 +656,7 @@ private fun DownloadRow(
                     Icon(
                         Icons.Filled.PlayArrow,
                         contentDescription = "播放离线音频",
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -675,10 +682,15 @@ private fun DownloadRow(
                     Icons.Filled.DeleteOutline,
                     contentDescription = "删除下载",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = if (showAlbum) 78.dp else 16.dp, end = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
     }
 }
 

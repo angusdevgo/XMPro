@@ -47,6 +47,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import teikengstudio.xmpro.model.Album
 import teikengstudio.xmpro.model.HomeAlbumStats
@@ -853,7 +855,7 @@ private fun ChannelEditorSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -963,44 +965,29 @@ private fun ChannelEditorSheet(
 
 @Composable
 private fun SectionBlock(section: HomeSection, onOpenAlbum: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .height(16.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-            Spacer(Modifier.width(8.dp))
             Text(
                 if (section.isRanking) "排行榜 · ${section.title}" else section.title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
             if (section.isRanking) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                ) {
-                    Text(
-                        "TOP ${section.albums.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
-                }
+                Text(
+                    "共 ${section.albums.size} 部",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (section.isRanking) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            Column(Modifier.fillMaxWidth()) {
                 section.albums.forEachIndexed { index, album ->
                     CompactAlbumRow(
                         album = album,
@@ -1008,6 +995,13 @@ private fun SectionBlock(section: HomeSection, onOpenAlbum: (String) -> Unit) {
                         rank = index + 1,
                         onClick = { onOpenAlbum(album.id) },
                     )
+                    if (index < section.albums.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        )
+                    }
                 }
             }
         } else {
@@ -1061,15 +1055,15 @@ private fun CleanAlbumTile(
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(scheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
@@ -1089,17 +1083,28 @@ private fun CleanAlbumTile(
                 )
             }
             stats?.playCount?.let { plays ->
-                Box(
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.56f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(10.dp),
+                    )
                     Text(
-                        "▶ ${count(plays)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        count(plays),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = Color.White,
                         maxLines = 1,
                     )
@@ -1108,7 +1113,10 @@ private fun CleanAlbumTile(
         }
         Text(
             text = album.title,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+            ),
             fontWeight = FontWeight.Medium,
             color = scheme.onSurface,
             minLines = 2,
@@ -1598,13 +1606,13 @@ private fun EmbeddedRankingCard(
             )
         }
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             color = scheme.surfaceContainerLow,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 albums.forEachIndexed { index, album ->
                     CompactAlbumRow(
                         album = album,
@@ -1612,63 +1620,16 @@ private fun EmbeddedRankingCard(
                         rank = index + 1,
                         onClick = { onOpenAlbum(album.id) },
                     )
+                    if (index < albums.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                            thickness = 0.5.dp,
+                            color = scheme.outlineVariant.copy(alpha = 0.35f),
+                        )
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ChannelTabItem(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
-    val bubbleShape = CircleShape
-    val bubbleModifier = if (selected) {
-        val fill = if (isDark) {
-            Brush.verticalGradient(
-                listOf(
-                    scheme.primaryContainer.copy(alpha = 0.88f),
-                    scheme.primaryContainer.copy(alpha = 0.72f),
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    scheme.primaryContainer.copy(alpha = 0.96f),
-                    scheme.primaryContainer.copy(alpha = 0.78f),
-                ),
-            )
-        }
-        val rim = Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isDark) 0.26f else 0.90f),
-                scheme.primary.copy(alpha = 0.22f),
-            ),
-        )
-        Modifier
-            .clip(bubbleShape)
-            .background(fill)
-            .border(0.75.dp, rim, bubbleShape)
-    } else {
-        Modifier.clip(bubbleShape)
-    }
-    Box(
-        modifier = bubbleModifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 
@@ -1901,7 +1862,7 @@ private fun CategoryPickerSheet(
     onDismiss: () -> Unit,
 ) {
     var managing by remember { mutableStateOf(false) }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2160,7 +2121,7 @@ private fun NovelSubcategorySheet(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

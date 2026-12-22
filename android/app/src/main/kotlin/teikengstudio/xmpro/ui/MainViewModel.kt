@@ -165,6 +165,10 @@ data class UiState(
     val volumeBoost: Int = 0,
     /** Bitrate the current stream actually resolved to, e.g. m4a_128. */
     val playingQuality: String = "",
+    /** Bitrate tiers reported available by the server for the currently playing track. */
+    val playingAvailableQualities: List<String> = emptyList(),
+    /** True while seamlessly reloading the active episode at a newly chosen quality. */
+    val qualitySwitching: Boolean = false,
     /** About page: mirror choice and the update probe result. */
     val updateMirror: String = "",
     val updateChecking: Boolean = false,
@@ -1524,12 +1528,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 var url = local?.toURI()?.toString().orEmpty()
                 var played = track
                 var label = if (local != null) "本地文件" else ""
+                var availableQualities: List<String> = emptyList()
                 if (local == null) {
                     val resolved = resolveTrackWithRetry(track.number, quality, request)
                         ?: return@launch
                     url = resolved.url
                     played = fillTrackMetadata(resolved.track, fallback = track)
                     label = resolved.actualQuality
+                    availableQualities = resolved.availableQualities
                 }
                 // A newer tap already won; drop this result instead of overriding it.
                 if (request != playRequest) return@launch
@@ -1587,7 +1593,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     sessionStartedAt = teikengstudio.xmpro.api.ServerClock.now()
                     sessionIdentity = container.activeAccount
                     _state.update {
-                        it.copy(playing = played, playingQuality = label, restoredSession = false)
+                        it.copy(
+                            playing = played,
+                            playingQuality = label,
+                            playingAvailableQualities = availableQualities,
+                            qualitySwitching = false,
+                            restoredSession = false,
+                        )
                     }
                     prefetchDanmaku(played.number)
                     publishQueue()
@@ -2533,6 +2545,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update {
             it.copy(
                 playing = null,
+                playingQuality = "",
+                playingAvailableQualities = emptyList(),
+                qualitySwitching = false,
                 restoredSession = false,
                 queueLoading = false,
                 danmakuComments = emptyList(),
@@ -2545,9 +2560,87 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     // ---------------------------------------------------------------- settings
 
-    fun setQuality(quality: String) {
-        runCatching { container.setPlaybackQuality(quality) }
-        _state.update { it.copy(quality = quality) }
+    fun setQuality(quality: String, applyImmediately: Boolean = false) {
+        val normalized = quality.lowercase()
+        runCatching { container.setPlaybackQuality(normalized) }
+        cancelPrefetch()
+        _state.update { it.copy(quality = normalized) }
+        if (!applyImmediately) return
+
+        val track = _state.value.playing ?: return
+        if (container.downloads.localFile(track.id) != null || _state.value.playingQuality == "本地文件") {
+            _state.update { it.copy(message = "已设为默认音质，当前播放为离线文件") }
+            return
+        }
+        reloadTrackForQuality(track, normalized)
+    }
+
+    /**
+     * Seamlessly reloads the active online episode at [quality] from the current
+     * playback position without disturbing the queue or danmaku stream.
+     */
+    private fun reloadTrackForQuality(track: Track, quality: String) {
+        val resumePos = _position.value.coerceAtLeast(0L)
+        val request = ++playRequest
+        resolvingPlayRequest = true
+        _state.update { it.copy(qualitySwitching = true, message = null) }
+        viewModelScope.launch {
+            try {
+                val resolved = resolveTrackWithRetry(track.number, quality, request)
+                    ?: return@launch
+                if (request != playRequest) return@launch
+                val played = fillTrackMetadata(resolved.track, fallback = track)
+                val label = resolved.actualQuality
+                val durationSeconds = played.duration.takeIf { it > 0 }
+                    ?: (_state.value.durationMs / 1000.0).takeIf { it > 0 }
+                    ?: 0.0
+                playback.setVolume(_state.value.playVolume)
+                playback.setSpeed(_state.value.speed)
+                playback.start(
+                    url = resolved.url,
+                    title = played.title,
+                    artist = listOfNotNull(
+                        played.album.takeIf { it.isNotEmpty() },
+                        played.artist.takeIf { it.isNotEmpty() },
+                    ).joinToString(" · "),
+                    artworkUrl = played.coverUrl,
+                    mediaId = played.id,
+                    durationMs = (durationSeconds * 1000).toLong(),
+                    startPositionMs = resumePos,
+                    cacheKey = "track_${played.id}_${label.ifEmpty { quality }}",
+                ) {
+                    if (request != playRequest) return@start
+                    resolvingPlayRequest = false
+                    sessionTrack = played
+                    sessionStartedAt = teikengstudio.xmpro.api.ServerClock.now()
+                    sessionIdentity = container.activeAccount
+                    val short = qualityShortLabel(label).ifEmpty { label }
+                    val codec = formatQuality(label)
+                    val desc = if (codec.isNotEmpty() && short != codec) "$short ($codec)" else short.ifEmpty { codec }
+                    val msg = if (quality != "auto" && label != quality) {
+                        "本集暂不支持该档位，已切至 $desc"
+                    } else {
+                        "已切换至 $desc"
+                    }
+                    _state.update {
+                        it.copy(
+                            playing = played,
+                            playingQuality = label,
+                            playingAvailableQualities = resolved.availableQualities,
+                            qualitySwitching = false,
+                            restoredSession = false,
+                            message = msg,
+                        )
+                    }
+                    persistSession(resumePos)
+                }
+            } catch (error: Exception) {
+                if (request == playRequest) {
+                    resolvingPlayRequest = false
+                    _state.update { it.copy(qualitySwitching = false, message = describe(error)) }
+                }
+            }
+        }
     }
 
     fun setSkipTrim(

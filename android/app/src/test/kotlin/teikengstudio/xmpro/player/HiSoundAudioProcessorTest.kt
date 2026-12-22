@@ -66,12 +66,12 @@ class HiSoundAudioProcessorTest {
     }
 
     @Test
-    fun `Vinyl preset softens harsh high frequencies`() {
+    fun `Sleep preset softens harsh high frequencies`() {
         val highIn = stereoSine(7500.0, amplitude = 0.25)
         val dsp = HiSoundAudioProcessor()
-        dsp.updateState(EffectState(EffectPreset.Vinyl, 80))
+        dsp.updateState(EffectState(EffectPreset.Sleep, 80))
         val highOut = dsp.processSamplesForTest(highIn)
-        assertTrue(rms(highOut) < rms(highIn) * 0.75, "Expected Vinyl preset to roll off 7.5kHz highs")
+        assertTrue(rms(highOut) < rms(highIn) * 0.75, "Expected Sleep preset to roll off 7.5kHz highs")
     }
 
     @Test

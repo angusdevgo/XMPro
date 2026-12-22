@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Badge
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -129,20 +130,16 @@ fun ListeningScreen(
                     onClear = { query = "" },
                     modifier = Modifier.weight(1f),
                 )
-                Surface(
+                IconButton(
                     onClick = onRefresh,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = "刷新",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = "刷新",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
             LazyRow(
@@ -284,7 +281,7 @@ private fun ListeningTabsSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -374,58 +371,55 @@ private fun UpdatesTab(
     ) {
         if (state.subscriptions.isNotEmpty()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Column(Modifier.padding(vertical = 10.dp)) {
-                        Text(
-                            "常听订阅",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(state.subscriptions.take(20), key = { it.album.id }) { item ->
-                                Column(
-                                    Modifier
-                                        .width(72.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenAlbum(item.album.id) }
-                                        .padding(vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box {
-                                        Cover(item.album.coverUrl, 64)
-                                        if (item.unreadCount > 0) {
-                                            Badge(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(2.dp),
-                                            ) {
-                                                Text("${item.unreadCount.coerceAtMost(99)}")
-                                            }
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
+                    Text(
+                        "常听订阅",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(state.subscriptions.take(20), key = { it.album.id }) { item ->
+                            Column(
+                                Modifier
+                                    .width(70.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onOpenAlbum(item.album.id) }
+                                    .padding(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box {
+                                    Cover(item.album.coverUrl, 62)
+                                    if (item.unreadCount > 0) {
+                                        Badge(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp),
+                                        ) {
+                                            Text("${item.unreadCount.coerceAtMost(99)}")
                                         }
                                     }
-                                    Text(
-                                        item.album.title,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
                                 }
+                                Text(
+                                    item.album.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = 5.dp),
+                                )
                             }
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    )
                 }
             }
         }
@@ -651,20 +645,16 @@ private fun BookmarksTab(
         state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
     ) {
-        items(rows, key = { it.track.id }) { bookmark ->
-            Surface(
-                onClick = { onPlay(bookmark.track, bookmark.positionMs) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
+        itemsIndexed(rows, key = { _, b -> b.track.id }) { index, bookmark ->
+            Column(Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlay(bookmark.track, bookmark.positionMs) }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Cover(bookmark.track.coverUrl, 52)
+                    Cover(bookmark.track.coverUrl, 50)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -682,24 +672,20 @@ private fun BookmarksTab(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(top = 4.dp),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                            ) {
-                                Text(
-                                    "书签 ${formatDuration(bookmark.positionMs / 1000.0)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
+                            Text(
+                                formatDuration(bookmark.positionMs / 1000.0),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                             if (bookmark.track.album.isNotEmpty()) {
                                 Text(
-                                    bookmark.track.album,
+                                    "· ${bookmark.track.album}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
                             if (bookmark.track.id in state.downloadedIds) {
@@ -715,19 +701,27 @@ private fun BookmarksTab(
                             Icons.Filled.DeleteOutline,
                             contentDescription = "删除书签",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    FilledTonalIconButton(
+                    IconButton(
                         onClick = { onPlay(bookmark.track, bookmark.positionMs) },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             Icons.Filled.PlayArrow,
                             contentDescription = "续播",
-                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
+                }
+                if (index < rows.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    )
                 }
             }
         }
@@ -774,24 +768,13 @@ private fun <T> androidx.compose.foundation.lazy.LazyListScope.datedItems(
         if (day != previous) {
             previous = day
             item(key = "day-$day-$index") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 18.dp, top = 14.dp, bottom = 4.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        day,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    day,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                )
             }
         }
         item(key = "row-$index-${timestamp(item)}") { row(item) }
@@ -818,21 +801,17 @@ private fun TrackLine(
     onRemove: (() -> Unit)? = null,
     downloaded: Boolean = false,
 ) {
-    Surface(
-        onClick = {
-            if (track.albumKey.isNotEmpty()) onOpenAlbum(track.albumKey) else onPlay()
-        },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (track.albumKey.isNotEmpty()) onOpenAlbum(track.albumKey) else onPlay()
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(track.coverUrl, 52)
+            Cover(track.coverUrl, 50)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -850,14 +829,14 @@ private fun TrackLine(
                         track.album.takeIf { it.isNotEmpty() },
                         formatDuration(track.duration),
                     ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 3.dp),
                 )
                 if (downloaded) {
-                    DownloadBadge(Modifier.padding(top = 5.dp))
+                    DownloadBadge(Modifier.padding(top = 4.dp))
                 }
             }
             if (onRemove != null) {
@@ -869,21 +848,27 @@ private fun TrackLine(
                         Icons.Filled.Favorite,
                         contentDescription = "取消收藏",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
-            FilledTonalIconButton(
+            IconButton(
                 onClick = onPlay,
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
                     Icons.Filled.PlayArrow,
                     contentDescription = "播放",
-                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
     }
 }
 
@@ -894,19 +879,15 @@ private fun SubscriptionLine(
     onOpenAlbum: (String) -> Unit,
     onUnsubscribe: (String) -> Unit,
 ) {
-    Surface(
-        onClick = { onOpenAlbum(item.album.id) },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenAlbum(item.album.id) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(item.album.coverUrl, 56)
+            Cover(item.album.coverUrl, 54)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -933,13 +914,18 @@ private fun SubscriptionLine(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 3.dp),
                 )
             }
             TextButton(onClick = { onUnsubscribe(item.album.id) }) {
                 Text("退订", style = MaterialTheme.typography.labelMedium)
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
     }
 }
 
@@ -961,19 +947,12 @@ private fun HistoryLine(
     } else {
         null
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-    Surface(
-        onClick = if (editing) onToggle else onPlay,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = if (editing) onToggle else onPlay)
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (editing) {
@@ -989,7 +968,7 @@ private fun HistoryLine(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            Cover(record.track.coverUrl, 52)
+            Cover(record.track.coverUrl, 50)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1007,14 +986,14 @@ private fun HistoryLine(
                         record.track.album.takeIf { it.isNotEmpty() },
                         "已听 ${formatDuration(record.positionSeconds)} / ${formatDuration(record.track.duration)}",
                     ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 3.dp),
                 )
                 if (downloaded) {
-                    DownloadBadge(Modifier.padding(top = 5.dp))
+                    DownloadBadge(Modifier.padding(top = 4.dp))
                 }
                 if (progress != null) {
                     LinearProgressIndicator(
@@ -1022,75 +1001,74 @@ private fun HistoryLine(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
-                            .height(4.dp)
+                            .height(2.5.dp)
                             .clip(CircleShape),
                     )
                 }
             }
             if (!editing) {
-                FilledTonalIconButton(
+                IconButton(
                     onClick = onPlay,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Filled.PlayArrow,
                         contentDescription = "续播",
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
         }
-    }
-    // The cloud keeps one row per album; the places this device also visited are
-    // tucked under the row instead of cluttering the list.
-    if (!editing && older.isNotEmpty()) {
-        TextButton(
-            onClick = { olderOpen = !olderOpen },
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 0.dp),
-        ) {
+        if (!editing && older.isNotEmpty()) {
             Text(
-                if (olderOpen) "收起这本书的其它位置" else "这本书还有 ${older.size} 个位置",
+                text = if (olderOpen) "收起这本书的其它位置" else "这本书还有 ${older.size} 个位置",
                 style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(start = 78.dp, bottom = 8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { olderOpen = !olderOpen }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             )
-        }
-        if (olderOpen) {
-            older.forEach { place ->
-                Surface(
-                    onClick = { onResumeOlder(place) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
-                ) {
+            if (olderOpen) {
+                older.forEach { place ->
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onResumeOlder(place) }
+                            .padding(start = 78.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             place.track.title.ifEmpty { place.track.number },
                             style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
                             formatDuration(place.positionSeconds),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             Icons.Filled.PlayArrow,
                             contentDescription = "从这里续播",
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
             }
         }
-    }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
     }
 }
 

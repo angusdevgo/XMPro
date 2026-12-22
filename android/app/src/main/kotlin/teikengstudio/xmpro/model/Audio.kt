@@ -21,6 +21,7 @@ class ResolvedAudio(
     val track: Track,
     val actualQuality: String,
     val accountIdentity: String,
+    val availableQualities: List<String> = emptyList(),
 )
 
 /** Bound on what the ledger accepts, matching the previous implementation. */

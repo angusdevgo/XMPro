@@ -302,8 +302,7 @@ fun SettingsScreen(
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
-    val pageBackground = if (isDark) scheme.surface else scheme.surfaceContainerLow
+    val pageBackground = scheme.background
 
     Box(
         Modifier
@@ -422,7 +421,7 @@ fun SettingsScreen(
                                     onSelect = onQuality,
                                 )
                                 Text(
-                                    "高清优先使用 AAC 128k；会员/听时权限不足时回落到可用码率。",
+                                    "自动模式下 Wi-Fi 优先高清、移动网络优先标准；也可在播放页随时切换。",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -454,7 +453,7 @@ fun SettingsScreen(
                                         )
                                     }
                                     Text(
-                                        "选择全部 ${teikengstudio.xmpro.player.EffectPreset.entries.size - 1} 档",
+                                        "${teikengstudio.xmpro.player.EffectPreset.entries.size - 1} 档预设",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(end = 4.dp),
@@ -982,24 +981,14 @@ private fun ProfileHeader(
             }
         }
 
-        // Inset translucent stats tray with hairline vertical dividers.
-        val trayBg = if (isDark) {
-            scheme.surfaceContainerHighest.copy(alpha = 0.42f)
-        } else {
-            Color.White.copy(alpha = 0.58f)
-        }
-        val trayBorder = if (isDark) {
-            Color.White.copy(alpha = 0.08f)
-        } else {
-            Color.White.copy(alpha = 0.85f)
-        }
+        HorizontalDivider(
+            modifier = Modifier.padding(top = 14.dp),
+            thickness = 0.5.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.40f),
+        )
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(trayBg)
-                .border(0.8.dp, trayBorder, RoundedCornerShape(18.dp))
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1030,24 +1019,14 @@ private fun ProfileHeader(
 
         if (account != null) {
             val balance = account.balance
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = 0.40f),
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (isDark) {
-                            scheme.primaryContainer.copy(alpha = 0.18f)
-                        } else {
-                            scheme.primaryContainer.copy(alpha = 0.34f)
-                        },
-                    )
-                    .border(
-                        0.7.dp,
-                        scheme.primary.copy(alpha = if (isDark) 0.22f else 0.16f),
-                        RoundedCornerShape(14.dp),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(top = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1160,32 +1139,16 @@ private fun GlassPillButton(
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
     val bg by animateColorAsState(
-        targetValue = when {
-            active && isDark -> scheme.primary.copy(alpha = 0.22f)
-            active -> scheme.primaryContainer.copy(alpha = 0.72f)
-            isDark -> scheme.surfaceContainerHighest.copy(alpha = 0.55f)
-            else -> Color.White.copy(alpha = 0.72f)
-        },
-        animationSpec = tween(180),
-        label = "glassPillBg",
-    )
-    val rim by animateColorAsState(
-        targetValue = when {
-            active -> scheme.primary.copy(alpha = if (isDark) 0.45f else 0.35f)
-            isDark -> Color.White.copy(alpha = 0.12f)
-            else -> scheme.outlineVariant.copy(alpha = 0.40f)
-        },
-        animationSpec = tween(180),
-        label = "glassPillRim",
+        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainer,
+        animationSpec = tween(160),
+        label = "actionPillBg",
     )
     Row(
         modifier = modifier
-            .height(38.dp)
-            .clip(CircleShape)
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .border(0.8.dp, rim, CircleShape)
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp),
@@ -1195,7 +1158,7 @@ private fun GlassPillButton(
     )
 }
 
-/** Picks which account is in use or adds a new login from a glass bottom sheet. */
+/** Picks which account is in use or adds a new login. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountPicker(
@@ -1208,7 +1171,7 @@ private fun AccountPicker(
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1512,63 +1475,34 @@ private fun <T> ChoiceRow(
     onSelect: (T) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
-    val trackBg = if (isDark) {
-        scheme.surfaceContainerHighest.copy(alpha = 0.50f)
-    } else {
-        scheme.surfaceContainerHigh.copy(alpha = 0.65f)
-    }
-    val trackRim = if (isDark) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color.White.copy(alpha = 0.70f)
-    }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(CircleShape)
-            .background(trackBg)
-            .border(0.7.dp, trackRim, CircleShape)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surfaceContainer)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for ((value, label) in options) {
             val active = value == selected
             val pillBg by animateColorAsState(
-                targetValue = when {
-                    active && isDark -> scheme.primary.copy(alpha = 0.28f)
-                    active -> Color.White.copy(alpha = 0.94f)
-                    else -> Color.Transparent
-                },
-                animationSpec = tween(180),
+                targetValue = if (active) scheme.primaryContainer else Color.Transparent,
+                animationSpec = tween(150),
                 label = "choiceBg",
             )
-            val pillRim by animateColorAsState(
-                targetValue = when {
-                    active && isDark -> scheme.primary.copy(alpha = 0.52f)
-                    active -> scheme.outlineVariant.copy(alpha = 0.28f)
-                    else -> Color.Transparent
-                },
-                animationSpec = tween(180),
-                label = "choiceRim",
-            )
             val textColor by animateColorAsState(
-                targetValue = when {
-                    active -> scheme.primary
-                    else -> scheme.onSurfaceVariant
-                },
-                animationSpec = tween(180),
+                targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                animationSpec = tween(150),
                 label = "choiceText",
             )
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(pillBg)
-                    .border(0.8.dp, pillRim, CircleShape)
                     .clickable { if (!active) onSelect(value) }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1585,62 +1519,23 @@ private fun <T> ChoiceRow(
 
 @Composable
 private fun SettingsGroup(
-    elevated: Boolean = false,
-    shape: Shape = RoundedCornerShape(24.dp),
+    @Suppress("UNUSED_PARAMETER") elevated: Boolean = false,
+    shape: Shape = RoundedCornerShape(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.25f
-    val fillBrush = if (isDark) {
-        Brush.verticalGradient(
-            listOf(
-                scheme.surfaceContainerHigh.copy(alpha = if (elevated) 0.72f else 0.58f),
-                scheme.surfaceContainer.copy(alpha = if (elevated) 0.64f else 0.50f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White,
-                Color.White.copy(alpha = 0.96f),
-            ),
-        )
-    }
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (elevated) 0.14f else 0.10f),
-                scheme.outlineVariant.copy(alpha = 0.18f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                scheme.outlineVariant.copy(alpha = 0.36f),
-                scheme.outlineVariant.copy(alpha = 0.48f),
-            ),
-        )
-    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .then(
-                if (!isDark) {
-                    Modifier.shadow(
-                        elevation = if (elevated) 6.dp else 2.dp,
-                        shape = shape,
-                        ambientColor = Color.Black.copy(alpha = 0.04f),
-                        spotColor = Color.Black.copy(alpha = 0.06f),
-                        clip = false,
-                    )
-                } else {
-                    Modifier
-                },
-            )
+            .padding(vertical = 5.dp)
             .clip(shape)
-            .background(fillBrush)
-            .border(0.6.dp, rimBrush, shape),
+            .background(scheme.surfaceContainerLow)
+            .border(
+                width = 0.5.dp,
+                color = scheme.outlineVariant.copy(alpha = if (isDark) 0.30f else 0.45f),
+                shape = shape,
+            ),
     ) {
         Column(Modifier.fillMaxWidth()) { content() }
     }
@@ -1650,7 +1545,7 @@ private fun SettingsGroup(
 private fun GroupDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = 16.dp),
-        thickness = 0.55.dp,
+        thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f),
     )
 }
@@ -1658,8 +1553,8 @@ private fun GroupDivider() {
 @Composable
 private fun InsetGroupDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
-        thickness = 0.55.dp,
+        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+        thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f),
     )
 }
@@ -1680,11 +1575,10 @@ private fun SettingsRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    accent: Color = MaterialTheme.colorScheme.primary,
+    @Suppress("UNUSED_PARAMETER") accent: Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
     Row(
         Modifier
             .fillMaxWidth()
@@ -1692,28 +1586,20 @@ private fun SettingsRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(accent.copy(alpha = if (isDark) 0.14f else 0.09f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
         Column(
             Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
         ) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
             )
             Text(
@@ -1728,7 +1614,7 @@ private fun SettingsRow(
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -1750,38 +1636,19 @@ private fun InfoRow(title: String, subtitle: String) {
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 10.dp, end = 16.dp, bottom = 8.dp),
+            .padding(start = 6.dp, top = 6.dp, end = 16.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isDark) {
-                        scheme.surfaceContainerHigh.copy(alpha = 0.65f)
-                    } else {
-                        Color.White.copy(alpha = 0.78f)
-                    },
-                )
-                .border(
-                    0.8.dp,
-                    if (isDark) Color.White.copy(alpha = 0.14f) else scheme.outlineVariant.copy(alpha = 0.35f),
-                    CircleShape,
-                )
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) {
+        IconButton(onClick = onBack) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
                 tint = scheme.onSurface,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
         Text(
@@ -2070,30 +1937,26 @@ private fun ActionRow(
     title: String,
     subtitle: String,
     icon: ImageVector? = null,
-    accent: Color = MaterialTheme.colorScheme.primary,
+    @Suppress("UNUSED_PARAMETER") accent: Color = MaterialTheme.colorScheme.primary,
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(accent.copy(alpha = if (isDark) 0.14f else 0.09f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(12.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (danger) scheme.error else scheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
@@ -2117,7 +1980,7 @@ private fun ActionRow(
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -2252,7 +2115,7 @@ private fun SocialSheet(
         "subscriptions" -> "\u8ba2\u9605"
         else -> "\u6536\u85cf"
     }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2707,55 +2570,25 @@ private fun AboutPage(
             .padding(horizontal = 14.dp),
     ) {
         val scheme = MaterialTheme.colorScheme
-        val isDark = scheme.surface.luminance() < 0.25f
         Column(
-            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val iconShape = RoundedCornerShape(26.dp)
-            val iconBgBrush = Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF1A4D38),
-                    Color(0xFF103828),
-                    Color(0xFF0A2419),
-                ),
-            )
-            val iconRimBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
-                    Color(0xFF8CD5B5).copy(alpha = if (isDark) 0.16f else 0.24f),
-                    Color.Black.copy(alpha = 0.22f),
-                ),
-            )
-            val iconGlossBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.20f),
-                    Color.White.copy(alpha = 0.04f),
-                    Color.Transparent,
-                ),
-            )
+            val iconShape = RoundedCornerShape(22.dp)
             Box(
                 Modifier
-                    .size(94.dp)
+                    .size(84.dp)
                     .shadow(
-                        elevation = if (isDark) 8.dp else 16.dp,
+                        elevation = 4.dp,
                         shape = iconShape,
-                        ambientColor = Color(0xFF0D2E20).copy(alpha = 0.35f),
-                        spotColor = Color(0xFF0D2E20).copy(alpha = 0.40f),
+                        ambientColor = Color.Black.copy(alpha = 0.12f),
+                        spotColor = Color.Black.copy(alpha = 0.16f),
                         clip = false,
                     )
                     .clip(iconShape)
-                    .background(iconBgBrush)
-                    .border(1.1.dp, iconRimBrush, iconShape),
+                    .background(Color(0xFF14422F)),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.TopCenter)
-                        .background(iconGlossBrush),
-                )
                 Image(
                     painter = painterResource(R.mipmap.ic_launcher_foreground),
                     contentDescription = "XMPro",
@@ -2773,40 +2606,15 @@ private fun AboutPage(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 14.dp),
             )
-            Row(
-                modifier = Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (isDark) {
-                                scheme.surfaceContainerHigh.copy(alpha = 0.65f)
-                            } else {
-                                Color.White.copy(alpha = 0.75f)
-                            },
-                        )
-                        .border(
-                            0.7.dp,
-                            if (isDark) Color.White.copy(alpha = 0.14f) else scheme.outlineVariant.copy(alpha = 0.35f),
-                            CircleShape,
-                        )
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        if (version.isEmpty()) "版本未知" else "v$version",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-                Text(
+            Text(
+                text = listOf(
+                    if (version.isEmpty()) "版本未知" else "v$version",
                     "by Angus",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.primary.copy(alpha = 0.88f),
-                )
-            }
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
 
         SettingsSectionLabel("信息")
