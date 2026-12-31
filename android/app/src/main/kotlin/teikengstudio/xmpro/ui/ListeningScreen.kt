@@ -390,79 +390,106 @@ private fun UpdatesTab(
     val listState = rememberLazyListState()
     ScrollHideEffect(listState, onBarsHidden)
     val visible = state.updates.filter { filter("${it.track.title} ${it.track.album} ${it.track.artist}") }
+    val fallbackUpdates = if (visible.isEmpty()) {
+        state.subscriptions
+            .filter {
+                (it.unreadCount > 0 || it.latestTitle.isNotEmpty() || it.updatedAt > 0) &&
+                    filter("${it.latestTitle} ${it.album.title} ${it.album.artist}")
+            }
+            .sortedWith(
+                compareByDescending<teikengstudio.xmpro.model.SubscriptionItem> { it.unreadCount > 0 }
+                    .thenByDescending { it.updatedAt },
+            )
+    } else {
+        emptyList()
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
     ) {
-        if (state.subscriptions.isNotEmpty()) {
-            item {
-                Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
-                    Text(
-                        "常听订阅",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(state.subscriptions.take(20), key = { it.album.id }) { item ->
-                            Column(
-                                Modifier
-                                    .width(70.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onOpenAlbum(item.album.id) }
-                                    .padding(vertical = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box {
-                                    Cover(item.album.coverUrl, 62)
-                                    if (item.unreadCount > 0) {
-                                        Badge(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(2.dp),
-                                        ) {
-                                            Text("${item.unreadCount.coerceAtMost(99)}")
-                                        }
-                                    }
-                                }
-                                Text(
-                                    item.album.title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(top = 5.dp),
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    )
-                }
-            }
+        if (visible.isNotEmpty()) {
+            datedItems(visible, { it.publishedAt }, { item ->
+                TrackLine(
+                    track = item.track,
+                    onPlay = { onPlayUpdate(item.track) },
+                    onOpenAlbum = onOpenAlbum,
+                )
+            })
+        } else if (fallbackUpdates.isNotEmpty()) {
+            datedItems(fallbackUpdates, { it.updatedAt }, { item ->
+                UpdateSubscriptionLine(
+                    item = item,
+                    onOpenAlbum = onOpenAlbum,
+                )
+            })
         }
-        datedItems(visible, { it.publishedAt }, { item ->
-            TrackLine(
-                track = item.track,
-                onPlay = { onPlayUpdate(item.track) },
-                onOpenAlbum = onOpenAlbum,
-            )
-        })
         item {
-            if (state.moreUpdates) {
+            if (state.moreUpdates && visible.isNotEmpty()) {
                 LoadMore("加载更多更新", onLoadMore)
-            } else if (visible.isEmpty()) {
+            } else if (visible.isEmpty() && fallbackUpdates.isEmpty()) {
                 Empty("暂无更新")
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateSubscriptionLine(
+    item: teikengstudio.xmpro.model.SubscriptionItem,
+    onOpenAlbum: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenAlbum(item.album.id) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Cover(item.album.coverUrl, 50)
+                if (item.unreadCount > 0) {
+                    Badge(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(2.dp),
+                    ) {
+                        Text("${item.unreadCount.coerceAtMost(99)}")
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    item.latestTitle.ifEmpty { item.album.title },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOfNotNull(
+                        item.album.title.takeIf { it.isNotEmpty() && item.latestTitle.isNotEmpty() },
+                        item.album.artist.takeIf { it.isNotEmpty() },
+                        if (item.unreadCount > 0) "未读 ${item.unreadCount} 集" else null,
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
     }
 }
 
