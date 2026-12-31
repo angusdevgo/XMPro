@@ -6,22 +6,32 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,11 +74,19 @@ import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,7 +104,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -98,10 +123,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import teikengstudio.xmpro.model.Track
 import teikengstudio.xmpro.ui.theme.ThemedContent
 
@@ -112,6 +140,7 @@ import teikengstudio.xmpro.ui.theme.ThemedContent
 @OptIn(
     androidx.compose.material3.ExperimentalMaterial3Api::class,
     androidx.compose.foundation.ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class,
 )
 @Composable
 fun PlayerSheet(
@@ -214,19 +243,19 @@ fun PlayerSheet(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                val coverSize = minOf(maxHeight - 404.dp, maxWidth - 68.dp).coerceIn(168.dp, 296.dp)
+                val coverSize = minOf(maxHeight - 416.dp, maxWidth - 68.dp).coerceIn(160.dp, 292.dp)
                 Column(
                     Modifier
                         .fillMaxSize()
                         .padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // 1. Subtle pull-down indicator + clean top bar.
+                    // 1. Pull-down pill + Material 3 tonal icon button top bar.
                     Column(Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 2.dp),
+                                .padding(top = 6.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
@@ -240,64 +269,94 @@ fun PlayerSheet(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "收起",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val topLabel = track?.album?.takeIf { it.isNotEmpty() } ?: "正在播放"
-                            Text(
-                                text = topLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        val downloadDone = savedState?.state == teikengstudio.xmpro.download.DownloadState.DONE
-                        val downloadFailed = savedState?.state == teikengstudio.xmpro.download.DownloadState.FAILED
-                        val downloadLabel = when (savedState?.state) {
-                            null -> "下载"
-                            teikengstudio.xmpro.download.DownloadState.DONE -> "已下载"
-                            teikengstudio.xmpro.download.DownloadState.FAILED -> "重试下载"
-                            teikengstudio.xmpro.download.DownloadState.PAUSED -> "继续下载"
-                            else -> "下载中"
-                        }
-                        IconButton(
-                            onClick = { if (savedState == null) downloadOpen = true else onDownload(null) },
-                            enabled = track != null && !downloadDone,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                imageVector = when (savedState?.state) {
-                                    null -> Icons.Filled.FileDownload
-                                    teikengstudio.xmpro.download.DownloadState.DONE -> Icons.Filled.DownloadDone
-                                    teikengstudio.xmpro.download.DownloadState.FAILED -> Icons.Filled.Refresh
-                                    else -> Icons.Filled.FileDownload
-                                },
-                                contentDescription = downloadLabel,
-                                tint = when {
-                                    track == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                    downloadFailed -> MaterialTheme.colorScheme.error
-                                    downloadDone -> MaterialTheme.colorScheme.primary
-                                    savedState != null -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                            FilledTonalIconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(40.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
+                                Icon(
+                                    Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "收起",
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val topLabel = track?.album?.takeIf { it.isNotEmpty() } ?: "正在播放"
+                                val topAlbumKey = track?.albumKey?.takeIf { it.isNotEmpty() }
+                                Text(
+                                    text = topLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (topAlbumKey != null) {
+                                                Modifier.clickable { onOpenAlbum(topAlbumKey) }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                            val downloadDone = savedState?.state == teikengstudio.xmpro.download.DownloadState.DONE
+                            val downloadFailed = savedState?.state == teikengstudio.xmpro.download.DownloadState.FAILED
+                            val downloadLabel = when (savedState?.state) {
+                                null -> "下载"
+                                teikengstudio.xmpro.download.DownloadState.DONE -> "已下载"
+                                teikengstudio.xmpro.download.DownloadState.FAILED -> "重试下载"
+                                teikengstudio.xmpro.download.DownloadState.PAUSED -> "继续下载"
+                                else -> "下载中"
+                            }
+                            FilledTonalIconButton(
+                                onClick = { if (savedState == null) downloadOpen = true else onDownload(null) },
+                                enabled = track != null && !downloadDone,
+                                modifier = Modifier.size(40.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = when {
+                                        downloadFailed -> MaterialTheme.colorScheme.errorContainer
+                                        downloadDone || savedState != null -> MaterialTheme.colorScheme.secondaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = when {
+                                        downloadFailed -> MaterialTheme.colorScheme.onErrorContainer
+                                        downloadDone || savedState != null -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    disabledContainerColor = if (downloadDone) {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                                    },
+                                    disabledContentColor = if (downloadDone) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                    },
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = when (savedState?.state) {
+                                        null -> Icons.Filled.FileDownload
+                                        teikengstudio.xmpro.download.DownloadState.DONE -> Icons.Filled.DownloadDone
+                                        teikengstudio.xmpro.download.DownloadState.FAILED -> Icons.Filled.Refresh
+                                        else -> Icons.Filled.FileDownload
+                                    },
+                                    contentDescription = downloadLabel,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
 
@@ -324,9 +383,9 @@ fun PlayerSheet(
                         )
                     }
 
-                    // 3. Lower control deck: metadata + quality chip, actions, seekbar, transport, toolbar.
+                    // 3. Lower control deck: metadata + MD3 tonal pills, wavy slider, expressive transport, connected toolbar.
                     Column(Modifier.fillMaxWidth()) {
-                        // Episode metadata (left) + direct Quality picker chip & Favorite button (right).
+                        // Episode metadata (left) + MD3 Quality pill & morphing Favorite toggle (right).
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -397,11 +456,15 @@ fun PlayerSheet(
                             }
                             Surface(
                                 onClick = { audioSheetTab = AudioSheetTab.Quality },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                ),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(start = 9.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
@@ -426,11 +489,24 @@ fun PlayerSheet(
                                     )
                                 }
                             }
-                            Spacer(Modifier.width(2.dp))
-                            IconButton(
-                                onClick = onFavorite,
+                            Spacer(Modifier.width(6.dp))
+                            val favCorner by animateDpAsState(
+                                targetValue = if (isFavorite) 13.dp else 20.dp,
+                                animationSpec = XmMotion.morph(),
+                                label = "favoriteToggleCorner",
+                            )
+                            FilledTonalIconToggleButton(
+                                checked = isFavorite,
+                                onCheckedChange = { onFavorite() },
                                 enabled = track != null,
                                 modifier = Modifier.size(40.dp),
+                                shape = RoundedCornerShape(favCorner),
+                                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                             ) {
                                 Icon(
                                     imageVector = if (isFavorite) {
@@ -439,89 +515,59 @@ fun PlayerSheet(
                                         Icons.Filled.FavoriteBorder
                                     },
                                     contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                                    tint = when {
-                                        track == null -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                        isFavorite -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(23.dp),
-                                )
-                            }
-                        }
-
-                        // 4 non-duplicated one-tap actions: Skip trim · Danmaku · Comments · Bookmark.
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = { trimOpen = true },
-                                enabled = track != null,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    if (state.skipTrimEnabled) Icons.Filled.TaskAlt else Icons.Filled.SkipNext,
-                                    contentDescription = "跳过头尾",
-                                    tint = if (state.skipTrimEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = onToggleDanmaku,
-                                enabled = track != null,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Subtitles,
-                                    contentDescription = if (state.danmakuEnabled) "关闭封面弹幕" else "开启封面弹幕",
-                                    tint = if (state.danmakuEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenComments,
-                                enabled = track != null,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    Icons.Filled.ChatBubbleOutline,
-                                    contentDescription = "查看评论",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            IconButton(
-                                onClick = onBookmark,
-                                enabled = track != null,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    Icons.Filled.BookmarkBorder,
-                                    contentDescription = "书签",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            }
                         }
 
-                        // Playback progress slider + tabular timestamps.
+                        // 4 MD3 tonal quick-action pills: Skip trim · Danmaku · Comments · Bookmark.
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PlayerQuickActionPill(
+                                label = "跳过",
+                                icon = if (state.skipTrimEnabled) Icons.Filled.TaskAlt else Icons.Filled.SkipNext,
+                                active = state.skipTrimEnabled,
+                                enabled = track != null,
+                                onClick = { trimOpen = true },
+                            )
+                            PlayerQuickActionPill(
+                                label = "弹幕",
+                                icon = Icons.Filled.Subtitles,
+                                active = state.danmakuEnabled,
+                                enabled = track != null,
+                                onClick = onToggleDanmaku,
+                            )
+                            PlayerQuickActionPill(
+                                label = "评论",
+                                icon = Icons.Filled.ChatBubbleOutline,
+                                active = false,
+                                enabled = track != null,
+                                onClick = onOpenComments,
+                            )
+                            PlayerQuickActionPill(
+                                label = "书签",
+                                icon = Icons.Filled.BookmarkBorder,
+                                active = false,
+                                enabled = track != null,
+                                onClick = onBookmark,
+                            )
+                        }
+
+                        // Android 15/16 Pixel-style MD3 wavy media scrubber + tabular timestamps.
                         val total = state.durationMs.coerceAtLeast(0)
                         val livePosition by positionMs.collectAsState()
                         val dragging = dragPosition >= 0f
                         val shown = if (dragging) dragPosition.toLong() else livePosition
-                        Slider(
-                            value = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                        val progress = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        WavyMediaSlider(
+                            value = progress,
+                            isPlaying = state.isPlaying && !dragging && total > 0,
+                            enabled = total > 0,
                             onValueChange = { value ->
                                 if (total > 0) dragPosition = value * total
                             },
@@ -531,10 +577,9 @@ fun PlayerSheet(
                                     dragPosition = -1f
                                 }
                             },
-                            enabled = total > 0,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 2.dp),
+                                .padding(top = 4.dp),
                         )
                         Row(
                             Modifier
@@ -543,7 +588,7 @@ fun PlayerSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                formatDuration(shown / 1000.0),
+                                formatPlayerTime(shown, hasTotal = total > 0),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = if (dragging) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (dragging) {
@@ -553,23 +598,27 @@ fun PlayerSheet(
                                 },
                             )
                             Text(
-                                formatDuration(total / 1000.0),
+                                formatPlayerTime(total, hasTotal = total > 0),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
-                        // Primary transport controls with clean circular play button.
+                        // MD3 Expressive primary transport controls: tonal Prev/Next + morphing hero Play pill.
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp, bottom = 18.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val replayInteraction = remember { MutableInteractionSource() }
                             IconButton(
                                 onClick = { onSkip(-10_000) },
-                                modifier = Modifier.size(44.dp),
+                                interactionSource = replayInteraction,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .expressivePress(replayInteraction, pressedScale = 0.9f),
                             ) {
                                 Icon(
                                     Icons.Filled.Replay10,
@@ -578,51 +627,71 @@ fun PlayerSheet(
                                     modifier = Modifier.size(24.dp),
                                 )
                             }
-                            IconButton(
+                            val prevInteraction = remember { MutableInteractionSource() }
+                            FilledTonalIconButton(
                                 onClick = onPrevious,
-                                modifier = Modifier.size(48.dp),
+                                interactionSource = prevInteraction,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .expressivePress(prevInteraction, pressedScale = 0.92f),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
                             ) {
                                 Icon(
                                     Icons.Filled.SkipPrevious,
                                     contentDescription = "上一集",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(26.dp),
                                 )
                             }
                             val playInteraction = remember { MutableInteractionSource() }
                             val playCorner by animateDpAsState(
                                 targetValue = if (state.isPlaying) 18.dp else 31.dp,
-                                animationSpec = XmMotion.morph(),
+                                animationSpec = XmMotion.fastSpatial(),
                                 label = "playButtonCorner",
                             )
                             FilledIconButton(
                                 onClick = onToggle,
                                 interactionSource = playInteraction,
                                 modifier = Modifier
-                                    .size(62.dp)
+                                    .size(width = 76.dp, height = 62.dp)
                                     .expressivePress(playInteraction, pressedScale = 0.91f),
                                 shape = RoundedCornerShape(playCorner),
                             ) {
                                 Icon(
                                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (state.isPlaying) "暂停" else "播放",
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.size(32.dp),
                                 )
                             }
-                            IconButton(
+                            val nextInteraction = remember { MutableInteractionSource() }
+                            FilledTonalIconButton(
                                 onClick = onNext,
-                                modifier = Modifier.size(48.dp),
+                                interactionSource = nextInteraction,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .expressivePress(nextInteraction, pressedScale = 0.92f),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
                             ) {
                                 Icon(
                                     Icons.Filled.SkipNext,
                                     contentDescription = "下一集",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(26.dp),
                                 )
                             }
+                            val forwardInteraction = remember { MutableInteractionSource() }
                             IconButton(
                                 onClick = { onSkip(30_000) },
-                                modifier = Modifier.size(44.dp),
+                                interactionSource = forwardInteraction,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .expressivePress(forwardInteraction, pressedScale = 0.9f),
                             ) {
                                 Icon(
                                     Icons.Filled.Forward30,
@@ -633,7 +702,7 @@ fun PlayerSheet(
                             }
                         }
 
-                        // Clean bottom 4-slot toolbar: Queue · Speed · Effect · Sleep timer.
+                        // MD3 Expressive Connected Button Group: Queue · Speed · Effect · Sleep timer.
                         val timerActive = state.sleepAtMillis != null || state.sleepAtTrackEnd
                         val speedActive = state.speed != 1f
                         val effectSlotLabel = when {
@@ -641,49 +710,53 @@ fun PlayerSheet(
                             boostActive -> "+${state.volumeBoost}档"
                             else -> "音效"
                         }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp),
+                                .height(46.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                PlayerDockSlot(
-                                    label = "列表",
-                                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    active = false,
-                                    onClick = { queueOpen = true },
-                                )
-                                PlayerDockSlot(
-                                    label = speedChipLabel(state.speed),
-                                    icon = null,
-                                    active = speedActive,
-                                    onClick = { speedOpen = true },
-                                )
-                                PlayerDockSlot(
-                                    label = effectSlotLabel,
-                                    icon = Icons.Filled.GraphicEq,
-                                    active = audioPillActive,
-                                    onClick = { audioSheetTab = AudioSheetTab.Effect },
-                                )
-                                PlayerDockSlot(
-                                    label = when {
-                                        state.sleepAtTrackEnd -> "播完停"
-                                        state.sleepAtMillis != null -> "已定时"
-                                        else -> "定时"
-                                    },
-                                    icon = Icons.Filled.Timer,
-                                    active = timerActive,
-                                    onClick = { timerOpen = true },
-                                )
-                            }
+                            PlayerConnectedSegment(
+                                label = "列表",
+                                icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                active = false,
+                                isFirst = true,
+                                isLast = false,
+                                weight = 0.92f,
+                                onClick = { queueOpen = true },
+                            )
+                            PlayerConnectedSegment(
+                                label = speedChipLabel(state.speed),
+                                icon = null,
+                                active = speedActive,
+                                isFirst = false,
+                                isLast = false,
+                                weight = 0.88f,
+                                onClick = { speedOpen = true },
+                            )
+                            PlayerConnectedSegment(
+                                label = effectSlotLabel,
+                                icon = Icons.Filled.GraphicEq,
+                                active = audioPillActive,
+                                isFirst = false,
+                                isLast = false,
+                                weight = 1.24f,
+                                onClick = { audioSheetTab = AudioSheetTab.Effect },
+                            )
+                            PlayerConnectedSegment(
+                                label = when {
+                                    state.sleepAtTrackEnd -> "播完停"
+                                    state.sleepAtMillis != null -> "已定时"
+                                    else -> "定时"
+                                },
+                                icon = Icons.Filled.Timer,
+                                active = timerActive,
+                                isFirst = false,
+                                isLast = true,
+                                weight = 0.96f,
+                                onClick = { timerOpen = true },
+                            )
                         }
                         Spacer(Modifier.height(14.dp))
                     }
@@ -946,63 +1019,73 @@ fun PlayerSheet(
                         ) { Text("关闭定时") }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                listOf(
-                    15 to "15 分钟",
-                    30 to "30 分钟",
-                    45 to "45 分钟",
-                    60 to "60 分钟",
-                ).forEach { (minutes, label) ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        15 to "15 分钟",
+                        30 to "30 分钟",
+                        45 to "45 分钟",
+                        60 to "60 分钟",
+                    ).forEach { (minutes, label) ->
+                        FilterChip(
+                            selected = remaining != null && remaining in (minutes - 1L)..(minutes + 1L),
+                            onClick = {
                                 onSleepTimer(minutes)
                                 timerOpen = false
-                            }
-                            .padding(vertical = 12.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    }
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            onSleepAtTrackEnd()
-                            timerOpen = false
-                        }
-                        .padding(vertical = 12.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "本集播完后",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.sleepAtTrackEnd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (state.sleepAtTrackEnd) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.sleepAtTrackEnd) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+                            },
+                            label = { Text(label) },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            border = null,
                         )
                     }
-                }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { timerCustom = !timerCustom }
-                        .padding(vertical = 12.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("自定义分钟…", style = MaterialTheme.typography.bodyMedium)
+                    FilterChip(
+                        selected = state.sleepAtTrackEnd,
+                        onClick = {
+                            onSleepAtTrackEnd()
+                            timerOpen = false
+                        },
+                        label = { Text("本集播完后") },
+                        leadingIcon = if (state.sleepAtTrackEnd) {
+                            {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        border = null,
+                    )
+                    FilterChip(
+                        selected = timerCustom,
+                        onClick = { timerCustom = !timerCustom },
+                        label = { Text("自定义") },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                        border = null,
+                    )
                 }
                 if (timerCustom) {
                     Row(
@@ -1068,7 +1151,7 @@ private fun PlayerArtwork(
         animationSpec = XmMotion.morph(),
         label = "artworkElevation",
     )
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(28.dp)
     Box(
         modifier = Modifier
             .size(size)
@@ -1273,41 +1356,22 @@ private fun TrimSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
-        Row(
-            Modifier
+        val trimModes = listOf(
+            teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能推荐",
+            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL to "手动",
+        )
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 14.dp)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(3.dp),
+                .padding(top = 14.dp),
         ) {
-            listOf(
-                teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能推荐",
-                teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL to "手动",
-            ).forEach { (value, label) ->
-                val active = mode == value
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        )
-                        .clickable { onChange(enabled, intro, outro, value) }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+            trimModes.forEachIndexed { index, (value, label) ->
+                SegmentedButton(
+                    selected = mode == value,
+                    onClick = { onChange(enabled, intro, outro, value) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = trimModes.size),
+                    label = { Text(label) },
+                )
             }
         }
         if (hasRecommended) {
@@ -1425,37 +1489,290 @@ private fun TrimSlider(
     }
 }
 
-/** Equal-weight slot inside the bottom player toolbar with 210ms shape & color morph. */
+/** Material 3 tonal quick-action pill (Skip trim · Danmaku · Comments · Bookmark). */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.PlayerDockSlot(
+private fun androidx.compose.foundation.layout.RowScope.PlayerQuickActionPill(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     active: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    val corner by animateDpAsState(
-        targetValue = if (active) 20.dp else 12.dp,
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> scheme.surfaceContainerHigh.copy(alpha = 0.45f)
+            active -> scheme.secondaryContainer
+            else -> scheme.surfaceContainerHigh
+        },
         animationSpec = XmMotion.morph(),
-        label = "dockSlotCorner",
+        label = "quickActionBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
+            active -> scheme.onSecondaryContainer
+            else -> scheme.onSurfaceVariant
+        },
+        animationSpec = XmMotion.morph(),
+        label = "quickActionFg",
+    )
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier
+            .weight(1f)
+            .height(36.dp)
+            .expressivePress(interaction, pressedScale = 0.94f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (active) scheme.onSecondaryContainer else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Android 15/16 Pixel-inspired Material 3 wavy media scrubber.
+ * Renders a smoothly scrolling sine wave on the active track while playing and
+ * flattens into a crisp straight line when paused or while dragging.
+ */
+@Composable
+private fun WavyMediaSlider(
+    value: Float,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    var isDragging by remember { mutableStateOf(false) }
+
+    val waveAmplitude by animateFloatAsState(
+        targetValue = if (isPlaying && !isDragging) 1f else 0f,
+        animationSpec = XmMotion.morph(),
+        label = "wavyAmplitude",
+    )
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.18f else 1f,
+        animationSpec = XmMotion.fastSpatial(),
+        label = "wavyThumbScale",
+    )
+    val phase = if (isPlaying && !isDragging) {
+        val transition = rememberInfiniteTransition(label = "wavyPhase")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "wavyPhaseRad",
+        ).value
+    } else {
+        0f
+    }
+
+    val activeColor = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.24f)
+    val inactiveColor = scheme.surfaceContainerHighest
+    val wavePath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    val fraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange(fraction)
+                    onValueChangeFinished()
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val fraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onValueChange(fraction)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onValueChangeFinished()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        onValueChangeFinished()
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onValueChange(fraction)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val centerY = size.height / 2f
+            val strokePx = 3.5.dp.toPx()
+            val thumbWidth = 4.dp.toPx() * thumbScale
+            val thumbHeight = 18.dp.toPx() * thumbScale
+            val thumbGap = 5.dp.toPx()
+            val horizontalPad = thumbWidth / 2f + 1.dp.toPx()
+            val trackStart = horizontalPad
+            val trackEnd = (size.width - horizontalPad).coerceAtLeast(trackStart)
+            val thumbX = trackStart + (trackEnd - trackStart) * value.coerceIn(0f, 1f)
+
+            // Inactive track right of thumb.
+            val inactiveStart = (thumbX + thumbGap).coerceAtMost(trackEnd)
+            if (inactiveStart < trackEnd) {
+                drawLine(
+                    color = inactiveColor,
+                    start = Offset(inactiveStart, centerY),
+                    end = Offset(trackEnd, centerY),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Active track left of thumb: smooth sine wave when playing, straight line when paused/dragging.
+            val activeEnd = (thumbX - thumbGap).coerceAtLeast(trackStart)
+            if (activeEnd > trackStart) {
+                val ampPx = 2.8.dp.toPx() * waveAmplitude
+                if (ampPx < 0.15f) {
+                    drawLine(
+                        color = activeColor,
+                        start = Offset(trackStart, centerY),
+                        end = Offset(activeEnd, centerY),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                } else {
+                    val wavelengthPx = 22.dp.toPx()
+                    val k = (2.0 * PI / wavelengthPx).toFloat()
+                    val stepPx = 2.dp.toPx()
+                    wavePath.reset()
+                    var x = trackStart
+                    var first = true
+                    while (x <= activeEnd) {
+                        val edgeFade = ((activeEnd - x) / (wavelengthPx * 0.4f)).coerceIn(0f, 1f)
+                        val y = centerY + sin(x * k - phase) * ampPx * edgeFade
+                        if (first) {
+                            wavePath.moveTo(x, y)
+                            first = false
+                        } else {
+                            wavePath.lineTo(x, y)
+                        }
+                        x += stepPx
+                    }
+                    wavePath.lineTo(activeEnd, centerY)
+                    drawPath(
+                        path = wavePath,
+                        color = activeColor,
+                        style = Stroke(
+                            width = strokePx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+
+            // MD3 vertical capsule thumb.
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(thumbX - thumbWidth / 2f, centerY - thumbHeight / 2f),
+                size = Size(thumbWidth, thumbHeight),
+                cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f),
+            )
+        }
+    }
+}
+
+/** Formats playback timestamps, showing `0:00` instead of `--:--` when track duration is known. */
+private fun formatPlayerTime(millis: Long, hasTotal: Boolean): String {
+    if (!hasTotal) return "--:--"
+    if (millis <= 0L) return "0:00"
+    return formatDuration(millis / 1000.0)
+}
+
+/**
+ * Material 3 Expressive connected button group segment:
+ * outer corners stay pill-rounded (`22dp`), inner seams use `6dp` corners, and
+ * active segments morph to a full `22dp` pill in `primaryContainer`.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.PlayerConnectedSegment(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    active: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    weight: Float,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val startCorner by animateDpAsState(
+        targetValue = if (active || isFirst) 22.dp else 6.dp,
+        animationSpec = XmMotion.morph(),
+        label = "segmentStartCorner",
+    )
+    val endCorner by animateDpAsState(
+        targetValue = if (active || isLast) 22.dp else 6.dp,
+        animationSpec = XmMotion.morph(),
+        label = "segmentEndCorner",
     )
     val bg by animateColorAsState(
-        targetValue = if (active) scheme.primaryContainer else Color.Transparent,
+        targetValue = if (active) scheme.primaryContainer else scheme.surfaceContainerHigh,
         animationSpec = XmMotion.morph(),
-        label = "dockSlotBg",
+        label = "segmentBg",
     )
     val fg by animateColorAsState(
         targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
         animationSpec = XmMotion.morph(),
-        label = "dockSlotFg",
+        label = "segmentFg",
+    )
+    val shape = RoundedCornerShape(
+        topStart = startCorner,
+        bottomStart = startCorner,
+        topEnd = endCorner,
+        bottomEnd = endCorner,
     )
     Row(
         modifier = Modifier
-            .weight(1f)
-            .height(40.dp)
+            .weight(weight)
+            .height(44.dp)
             .expressivePress(interaction, pressedScale = 0.94f)
-            .clip(RoundedCornerShape(corner))
+            .clip(shape)
             .background(bg)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp),
@@ -1467,13 +1784,16 @@ private fun androidx.compose.foundation.layout.RowScope.PlayerDockSlot(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.5.sp,
+                fontFeatureSettings = "tnum",
+            ),
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             color = if (active) scheme.onPrimaryContainer else scheme.onSurface,
             maxLines = 1,
