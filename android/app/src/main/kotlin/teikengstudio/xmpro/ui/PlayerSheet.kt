@@ -214,6 +214,7 @@ fun PlayerSheet(
     onOpenManuscript: () -> Unit = {},
     onCloseManuscript: () -> Unit = {},
     onRefreshManuscript: () -> Unit = {},
+    onManuscriptOffsetChange: (Long) -> Unit = {},
     onManuscriptCopied: () -> Unit = {},
 ) {
     val track = state.playing
@@ -441,6 +442,8 @@ fun PlayerSheet(
                                     positionMs = positionMs,
                                     onSeek = onSeek,
                                     onRefresh = onRefreshManuscript,
+                                    offsetMs = state.manuscriptOffsetMs,
+                                    onOffsetChange = onManuscriptOffsetChange,
                                     onCopied = onManuscriptCopied,
                                     modifier = Modifier.fillMaxSize(),
                                 )

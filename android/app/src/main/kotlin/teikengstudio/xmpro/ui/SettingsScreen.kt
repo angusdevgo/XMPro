@@ -688,16 +688,6 @@ fun SettingsScreen(
         }
     }
 
-    state.socialKind?.let { kind ->
-        SocialSheet(
-            kind = kind,
-            state = state,
-            onDismiss = onCloseSocial,
-            onOpenUser = onOpenUser,
-            onOpenAlbum = onOpenAlbum,
-        )
-    }
-
     renameTarget?.let { identity ->
         RenameDialog(
             initial = state.accounts.firstOrNull { it.identity == identity }?.nickname ?: "",
@@ -2098,7 +2088,7 @@ private fun AccountCard(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun SocialSheet(
+internal fun SocialSheet(
     kind: String,
     state: UiState,
     onDismiss: () -> Unit,

@@ -452,6 +452,7 @@ fun ShellScreen(
                                         state = state,
                                         bottomInset = secondaryContentBottom,
                                         onBack = viewModel::closeAlbum,
+                                        onRetry = viewModel::retryAlbum,
                                         onPlay = viewModel::playAlbum,
                                         onResume = viewModel::playAlbumFrom,
                                         onSubscribe = viewModel::setSubscribed,
@@ -627,6 +628,7 @@ fun ShellScreen(
                                 onOpenManuscript = viewModel::openManuscript,
                                 onCloseManuscript = viewModel::closeManuscript,
                                 onRefreshManuscript = viewModel::refreshManuscript,
+                                onManuscriptOffsetChange = viewModel::setManuscriptOffsetMs,
                                 onManuscriptCopied = { viewModel.notifyMessage("已复制文稿全文") },
                             )
                         }
@@ -656,6 +658,19 @@ fun ShellScreen(
                             submitting = state.commentSubmitting,
                             onPostComment = viewModel::postTrackComment,
                             onDeleteComment = viewModel::deleteTrackComment,
+                        )
+                    }
+
+                    state.socialKind?.let { kind ->
+                        SocialSheet(
+                            kind = kind,
+                            state = state,
+                            onDismiss = viewModel::closeSocial,
+                            onOpenUser = viewModel::openUser,
+                            onOpenAlbum = { albumId ->
+                                viewModel.closeSocial()
+                                viewModel.openAlbum(albumId)
+                            },
                         )
                     }
 

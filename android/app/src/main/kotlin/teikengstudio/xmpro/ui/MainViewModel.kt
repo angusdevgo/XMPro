@@ -268,6 +268,7 @@ data class UiState(
     val manuscript: teikengstudio.xmpro.model.Manuscript? = null,
     val manuscriptLoading: Boolean = false,
     val manuscriptError: String? = null,
+    val manuscriptOffsetMs: Long = 0L,
     /** Cover danmaku overlay for the currently playing episode. */
     val danmakuEnabled: Boolean = true,
     val danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
@@ -370,6 +371,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             introSkipSeconds = container.introSkipSeconds(),
             outroSkipSeconds = container.outroSkipSeconds(),
             danmakuEnabled = container.danmakuEnabled(),
+            manuscriptOffsetMs = container.manuscriptOffsetMs(),
             dynamicColor = container.dynamicColor(),
             seedColor = container.seedColor(),
         ),
@@ -1615,6 +1617,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     private var lastRequestedAlbumId: String? = null
     private var subscriptionTotalsJob: Job? = null
+
+    fun setManuscriptOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-60_000L, 60_000L)
+        _state.update { it.copy(manuscriptOffsetMs = clamped) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { container.setManuscriptOffsetMs(clamped) }
+        }
+    }
 
     fun retryAlbum() {
         val target = lastRequestedAlbumId ?: return

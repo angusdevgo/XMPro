@@ -776,6 +776,20 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Global AI manuscript time-sync offset in milliseconds (-60s..+60s). */
+    fun manuscriptOffsetMs(): Long = (store.readOnlyState().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optLong("manuscriptOffsetMs", 0L) ?: 0L)
+        .coerceIn(-60_000L, 60_000L)
+
+    fun setManuscriptOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-60_000L, 60_000L)
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            playback.put("manuscriptOffsetMs", clamped)
+        }
+    }
+
     /** Whether episode comments float across the player artwork as danmaku. */
     fun danmakuEnabled(): Boolean = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("danmaku", true) ?: true

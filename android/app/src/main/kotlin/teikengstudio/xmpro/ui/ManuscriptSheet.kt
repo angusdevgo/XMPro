@@ -73,6 +73,8 @@ fun InlineManuscriptPanel(
     positionMs: StateFlow<Long>,
     onSeek: (Long) -> Unit,
     onRefresh: () -> Unit,
+    offsetMs: Long = 0L,
+    onOffsetChange: (Long) -> Unit = {},
     onCopied: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -100,7 +102,6 @@ fun InlineManuscriptPanel(
     var autoFollow by remember(manuscript?.trackId) { mutableStateOf(true) }
     var initialSnapped by remember(manuscript?.trackId) { mutableStateOf(false) }
     var showSyncBar by remember { mutableStateOf(false) }
-    var offsetMs by remember { mutableLongStateOf(0L) }
 
     val effectivePos = (smoothPos + offsetMs).coerceAtLeast(0L)
     val activeIndex = remember(manuscript, effectivePos) {
@@ -250,7 +251,7 @@ fun InlineManuscriptPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val step: (Long) -> Unit = { delta ->
-                    offsetMs = (offsetMs + delta).coerceIn(-60_000L, 60_000L)
+                    onOffsetChange((offsetMs + delta).coerceIn(-60_000L, 60_000L))
                 }
                 Text(
                     "-5s",
@@ -284,7 +285,7 @@ fun InlineManuscriptPanel(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { offsetMs = 0L }
+                        .clickable { onOffsetChange(0L) }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
                 Text(
