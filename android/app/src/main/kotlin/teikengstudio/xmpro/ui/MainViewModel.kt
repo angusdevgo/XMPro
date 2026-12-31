@@ -2548,13 +2548,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * never asked again and the user had to check by hand.
      */
     private fun autoCheckUpdateSoon() {
-        if (!UpdateCheck.due(container.autoCheckUpdate(), container.updateCheckedAt(), System.currentTimeMillis())) {
+        if (!UpdateCheck.due(true, container.updateCheckedAt(), System.currentTimeMillis())) {
             return
         }
         viewModelScope.launch {
             delay(2_000)
             // Re-read: a manual check may have finished during the wait.
-            if (!UpdateCheck.due(container.autoCheckUpdate(), container.updateCheckedAt(), System.currentTimeMillis())) {
+            if (!UpdateCheck.due(true, container.updateCheckedAt(), System.currentTimeMillis())) {
                 return@launch
             }
             checkUpdate(silent = true)

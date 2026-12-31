@@ -171,13 +171,7 @@ fun AllAlbumsScreen(
         )
 
         if (state.browserLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
 
         state.browserError?.let { err ->
@@ -197,7 +191,7 @@ fun AllAlbumsScreen(
             }
         }
 
-        PullToRefreshBox(
+        XmPullToRefreshBox(
             isRefreshing = state.browserLoading,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
@@ -235,10 +229,7 @@ fun AllAlbumsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (state.browserLoadingMore) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                )
+                                XmLoadingIndicator(size = 24.dp)
                             } else {
                                 Text(
                                     "上滑加载更多",

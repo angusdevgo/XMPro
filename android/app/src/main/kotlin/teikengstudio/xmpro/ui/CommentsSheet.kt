@@ -137,11 +137,7 @@ fun CommentsSheet(
         }
 
         if (loading && comments.isEmpty()) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            )
+            XmLoadingBanner(modifier = Modifier.padding(vertical = 8.dp))
         }
 
         if (error != null && comments.isEmpty()) {

@@ -191,13 +191,7 @@ fun ListeningScreen(
         )
 
         if (state.listeningLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         state.listeningError?.let {
             Surface(

@@ -76,13 +76,7 @@ fun UserScreen(
         }
 
         if (state.userLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         state.userError?.let {
             Surface(

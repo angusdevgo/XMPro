@@ -143,13 +143,7 @@ fun AudioControlSheet(
         }
 
         if (activeTab == AudioSheetTab.Quality && qualitySwitching) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner(size = 24.dp)
         }
 
         Column(

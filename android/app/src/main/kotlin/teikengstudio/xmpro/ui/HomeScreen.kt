@@ -376,13 +376,7 @@ private fun DiscoverFeaturedTab(
             }
         }
         if (state.homeLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         state.homeError?.let { err ->
             Surface(
@@ -401,7 +395,7 @@ private fun DiscoverFeaturedTab(
             }
         }
 
-        PullToRefreshBox(
+        XmPullToRefreshBox(
             isRefreshing = state.homeLoading,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
@@ -518,7 +512,7 @@ private fun DiscoverFeaturedTab(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (state.categoryLoadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    XmLoadingIndicator(size = 24.dp)
                                 } else {
                                     Text(
                                         "上滑加载更多",
@@ -553,7 +547,7 @@ private fun DiscoverCategoryTab(
     if (categories.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (state.homeLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.4.dp)
+                XmLoadingIndicator(size = 32.dp)
             } else {
                 Text("暂无分类数据", color = scheme.onSurfaceVariant)
             }
@@ -769,13 +763,7 @@ private fun DiscoverRankingTab(
             )
         }
         if (state.clusterRankLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         state.clusterRankError?.let { err ->
             Surface(
@@ -794,7 +782,7 @@ private fun DiscoverRankingTab(
             }
         }
 
-        PullToRefreshBox(
+        XmPullToRefreshBox(
             isRefreshing = state.clusterRankLoading,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
@@ -870,13 +858,7 @@ private fun SearchResultsBody(
 
     Column(Modifier.fillMaxSize()) {
         if (state.searching) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         state.searchError?.let { err ->
             Surface(
@@ -924,7 +906,7 @@ private fun SearchResultsBody(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (state.searchLoadingMore) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            XmLoadingIndicator(size = 24.dp)
                         } else {
                             Text(
                                 "上滑加载更多",
@@ -1344,7 +1326,7 @@ private fun MorphChannelChip(
     }
 }
 
-/** Retracts the floating chrome once the list leaves its first row. */
+/** Retracts the floating chrome while scrolling down and reveals it again once scrolling stops. */
 @Composable
 fun ScrollHideEffect(
     state: androidx.compose.foundation.lazy.LazyListState,
@@ -1373,6 +1355,17 @@ fun ScrollHideEffect(
                 }
             }
         }
+    }
+    LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }
+            .collect { scrolling ->
+                if (!scrolling) {
+                    kotlinx.coroutines.delay(140)
+                    if (!state.isScrollInProgress) {
+                        onBarsHidden(false)
+                    }
+                }
+            }
     }
 }
 

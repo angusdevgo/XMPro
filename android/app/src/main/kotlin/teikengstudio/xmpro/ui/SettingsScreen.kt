@@ -2133,13 +2133,7 @@ private fun SocialSheet(
             )
         }
         if (state.socialLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
+            XmLoadingBanner()
         }
         androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(bottom = 24.dp)) {
             when (kind) {
@@ -2615,13 +2609,6 @@ private fun AboutPage(
 
         SettingsSectionLabel("信息")
         SettingsGroup {
-            SettingSwitchRow(
-                title = "自动检查更新",
-                subtitle = "每次启动或回到前台都会检测，发现新版本立即弹窗提示",
-                checked = state.autoCheckUpdate,
-                onCheckedChange = onAutoCheckUpdate,
-            )
-            GroupDivider()
             SettingsRow(
                 title = "检查更新",
                 subtitle = if (state.updateChecking) "正在连接 GitHub…" else "连接官方仓库获取最新版本",
@@ -2726,7 +2713,7 @@ private fun AboutPage(
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                         } else {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            XmLoadingBanner(size = 26.dp)
                         }
                     }
                     Text(

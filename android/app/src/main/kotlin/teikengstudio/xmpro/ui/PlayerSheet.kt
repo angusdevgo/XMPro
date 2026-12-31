@@ -476,10 +476,7 @@ fun PlayerSheet(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     if (state.qualitySwitching) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(12.dp),
-                                            strokeWidth = 1.6.dp,
-                                        )
+                                        XmLoadingIndicator(size = 14.dp)
                                     }
                                     Text(
                                         text = qualityBadgeText,
@@ -565,16 +562,15 @@ fun PlayerSheet(
                             )
                         }
 
-                        // Android 15/16 Pixel-style MD3 wavy media scrubber + tabular timestamps.
+                        // Thick MD3 capsule media scrubber + tabular timestamps.
                         val total = state.durationMs.coerceAtLeast(0)
                         val livePosition by positionMs.collectAsState()
                         val dragging = dragPosition >= 0f
                         val shown = if (dragging) dragPosition.toLong() else livePosition
                         val progress = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
                         var showRemainingTime by remember { mutableStateOf(false) }
-                        WavyMediaSlider(
+                        CapsuleMediaSlider(
                             value = progress,
-                            isPlaying = state.isPlaying && !dragging && total > 0,
                             enabled = total > 0,
                             tooltipText = if (dragging && total > 0) {
                                 formatPlayerTime(shown, hasTotal = true)
@@ -592,7 +588,7 @@ fun PlayerSheet(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp),
+                                .padding(top = 8.dp),
                         )
                         Row(
                             Modifier
@@ -1579,16 +1575,14 @@ private fun androidx.compose.foundation.layout.RowScope.PlayerQuickActionPill(
 }
 
 /**
- * Android 15/16 Pixel-inspired Material 3 wavy media scrubber.
- * - Active track renders a calm, smoothly scrolling sine wave with both ends eased to center.
- * - Paused or dragging smoothly flattens the wave into a crisp straight line.
- * - Unified touch-down + drag gesture responds immediately with zero slop lag,
- *   showing an MD3 floating time tooltip pill above the thumb while scrubbing.
+ * Thick Material 3 capsule media scrubber.
+ * - Full-pill 10dp tonal track filled directly by the primary progress bar (no thin wire,
+ *   vertical stick thumb, track gaps, or end stop dot).
+ * - Expands smoothly to 15dp on press/drag with haptic feedback and a floating MD3 time pill.
  */
 @Composable
-private fun WavyMediaSlider(
+private fun CapsuleMediaSlider(
     value: Float,
-    isPlaying: Boolean,
     enabled: Boolean,
     tooltipText: String?,
     onValueChange: (Float) -> Unit,
@@ -1601,41 +1595,27 @@ private fun WavyMediaSlider(
     var isDragging by remember { mutableStateOf(false) }
     var trackWidthPx by remember { mutableFloatStateOf(0f) }
 
-    val waveAmplitude by animateFloatAsState(
-        targetValue = if (isPlaying && !isDragging) 1f else 0f,
-        animationSpec = XmMotion.morph(),
-        label = "wavyAmplitude",
-    )
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.22f else 1f,
+    val barHeight by animateDpAsState(
+        targetValue = if (isDragging) 15.dp else 10.dp,
         animationSpec = XmMotion.fastSpatial(),
-        label = "wavyThumbScale",
+        label = "capsuleSliderHeight",
     )
-    val phase = if (isPlaying && !isDragging) {
-        val transition = rememberInfiniteTransition(label = "wavyPhase")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1600, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "wavyPhaseRad",
-        ).value
-    } else {
-        0f
-    }
-
+    val trackColor by animateColorAsState(
+        targetValue = if (isDragging) {
+            scheme.surfaceContainerHighest
+        } else {
+            scheme.surfaceContainerHighest.copy(alpha = 0.85f)
+        },
+        animationSpec = XmMotion.morph(),
+        label = "capsuleTrackColor",
+    )
     val activeColor = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.24f)
-    val inactiveColor = scheme.onSurfaceVariant.copy(alpha = 0.26f)
-    val stopDotColor = if (enabled) scheme.primary.copy(alpha = 0.72f) else inactiveColor
-    val thumbHaloColor = scheme.primary.copy(alpha = 0.16f)
-    val wavePath = remember { Path() }
+    val handleTint = scheme.onPrimary.copy(alpha = if (isDragging) 0.72f else 0.42f)
     val clampedValue = value.coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
-            .height(38.dp)
+            .height(34.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -1657,106 +1637,54 @@ private fun WavyMediaSlider(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val centerY = size.height / 2f
-            val strokePx = 4.dp.toPx()
-            val thumbWidth = 4.dp.toPx() * thumbScale
-            val thumbHeight = 20.dp.toPx() * thumbScale
-            val thumbGap = 6.dp.toPx()
-            val horizontalPad = 4.dp.toPx()
-            val trackStart = horizontalPad
-            val trackEnd = (size.width - horizontalPad).coerceAtLeast(trackStart)
-            val thumbX = trackStart + (trackEnd - trackStart) * clampedValue
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .clip(CircleShape),
+        ) {
+            val radius = size.height / 2f
+            val corner = CornerRadius(radius, radius)
 
-            // Inactive track right of thumb.
-            val inactiveStart = (thumbX + thumbGap).coerceAtMost(trackEnd)
-            if (inactiveStart < trackEnd) {
-                drawLine(
-                    color = inactiveColor,
-                    start = Offset(inactiveStart, centerY),
-                    end = Offset(trackEnd, centerY),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
+            // Full-width tonal pill background.
+            drawRoundRect(
+                color = trackColor,
+                size = size,
+                cornerRadius = corner,
+            )
+
+            // Filled primary progress capsule.
+            val fillWidth = (size.width * clampedValue).coerceIn(0f, size.width)
+            if (fillWidth > 0.5f) {
+                val drawnWidth = fillWidth.coerceAtLeast(size.height.coerceAtMost(size.width))
+                drawRoundRect(
+                    color = activeColor,
+                    size = Size(drawnWidth, size.height),
+                    cornerRadius = corner,
                 )
-            }
 
-            // MD3 stop indicator dot at right end of track.
-            if (clampedValue < 0.96f && trackEnd - inactiveStart > 8.dp.toPx()) {
-                drawCircle(
-                    color = stopDotColor,
-                    radius = 2.dp.toPx(),
-                    center = Offset(trackEnd, centerY),
-                )
-            }
-
-            // Active track left of thumb: smooth sine wave with eased left & right ends.
-            val activeEnd = (thumbX - thumbGap).coerceAtLeast(trackStart)
-            if (activeEnd > trackStart) {
-                val ampPx = 3.2.dp.toPx() * waveAmplitude
-                if (ampPx < 0.15f) {
-                    drawLine(
-                        color = activeColor,
-                        start = Offset(trackStart, centerY),
-                        end = Offset(activeEnd, centerY),
-                        strokeWidth = strokePx,
-                        cap = StrokeCap.Round,
-                    )
-                } else {
-                    val wavelengthPx = 28.dp.toPx()
-                    val k = (2.0 * PI / wavelengthPx).toFloat()
-                    val fadeZone = (wavelengthPx * 0.45f).coerceAtMost((activeEnd - trackStart) * 0.45f)
-                    val stepPx = 1.5.dp.toPx()
-                    wavePath.reset()
-                    wavePath.moveTo(trackStart, centerY)
-                    var x = trackStart + stepPx
-                    while (x < activeEnd) {
-                        val leftFade = if (fadeZone > 0f) ((x - trackStart) / fadeZone).coerceIn(0f, 1f) else 1f
-                        val rightFade = if (fadeZone > 0f) ((activeEnd - x) / fadeZone).coerceIn(0f, 1f) else 1f
-                        val envelope = minOf(leftFade, rightFade)
-                        val y = centerY + sin(x * k - phase) * ampPx * envelope
-                        wavePath.lineTo(x, y)
-                        x += stepPx
-                    }
-                    wavePath.lineTo(activeEnd, centerY)
-                    drawPath(
-                        path = wavePath,
-                        color = activeColor,
-                        style = Stroke(
-                            width = strokePx,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
+                // Subtle inset pill grip near the leading edge when progress is wide enough.
+                if (drawnWidth > size.height * 1.4f) {
+                    val gripW = (2.5.dp.toPx()).coerceAtMost(size.height * 0.25f)
+                    val gripH = size.height * 0.46f
+                    val gripX = (drawnWidth - radius * 0.72f - gripW / 2f).coerceAtLeast(radius * 0.5f)
+                    drawRoundRect(
+                        color = handleTint,
+                        topLeft = Offset(gripX, (size.height - gripH) / 2f),
+                        size = Size(gripW, gripH),
+                        cornerRadius = CornerRadius(gripW / 2f, gripW / 2f),
                     )
                 }
             }
-
-            // Subtle halo while dragging.
-            if (isDragging) {
-                drawRoundRect(
-                    color = thumbHaloColor,
-                    topLeft = Offset(thumbX - thumbWidth * 1.4f, centerY - thumbHeight * 0.68f),
-                    size = Size(thumbWidth * 2.8f, thumbHeight * 1.36f),
-                    cornerRadius = CornerRadius(thumbWidth * 1.4f, thumbWidth * 1.4f),
-                )
-            }
-
-            // MD3 vertical capsule thumb.
-            drawRoundRect(
-                color = activeColor,
-                topLeft = Offset(thumbX - thumbWidth / 2f, centerY - thumbHeight / 2f),
-                size = Size(thumbWidth, thumbHeight),
-                cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f),
-            )
         }
 
         // Floating MD3 time preview pill while scrubbing.
         if (tooltipText != null && trackWidthPx > 0f) {
             val pillHalfWidthPx = with(density) { 28.dp.toPx() }
-            val padPx = with(density) { 4.dp.toPx() }
-            val thumbCenterX = padPx + (trackWidthPx - padPx * 2f).coerceAtLeast(0f) * clampedValue
+            val thumbCenterX = trackWidthPx * clampedValue
             val clampedOffsetX = (thumbCenterX - pillHalfWidthPx)
                 .coerceIn(0f, (trackWidthPx - pillHalfWidthPx * 2f).coerceAtLeast(0f))
-            val offsetY = with(density) { (-34).dp.roundToPx() }
+            val offsetY = with(density) { (-30).dp.roundToPx() }
             Surface(
                 shape = CircleShape,
                 color = scheme.inverseSurface,
