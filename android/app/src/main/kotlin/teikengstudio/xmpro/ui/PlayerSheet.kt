@@ -23,8 +23,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -115,9 +118,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -564,10 +571,16 @@ fun PlayerSheet(
                         val dragging = dragPosition >= 0f
                         val shown = if (dragging) dragPosition.toLong() else livePosition
                         val progress = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        var showRemainingTime by remember { mutableStateOf(false) }
                         WavyMediaSlider(
                             value = progress,
                             isPlaying = state.isPlaying && !dragging && total > 0,
                             enabled = total > 0,
+                            tooltipText = if (dragging && total > 0) {
+                                formatPlayerTime(shown, hasTotal = true)
+                            } else {
+                                null
+                            },
                             onValueChange = { value ->
                                 if (total > 0) dragPosition = value * total
                             },
@@ -579,13 +592,14 @@ fun PlayerSheet(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp),
+                                .padding(top = 6.dp),
                         )
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 formatPlayerTime(shown, hasTotal = total > 0),
@@ -597,10 +611,19 @@ fun PlayerSheet(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
+                            val rightTimeText = if (showRemainingTime && total > 0) {
+                                "-${formatPlayerTime((total - shown).coerceAtLeast(0L), hasTotal = true)}"
+                            } else {
+                                formatPlayerTime(total, hasTotal = total > 0)
+                            }
                             Text(
-                                formatPlayerTime(total, hasTotal = total > 0),
+                                rightTimeText,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(enabled = total > 0) { showRemainingTime = !showRemainingTime }
+                                    .padding(horizontal = 2.dp, vertical = 1.dp),
                             )
                         }
 
@@ -1557,21 +1580,26 @@ private fun androidx.compose.foundation.layout.RowScope.PlayerQuickActionPill(
 
 /**
  * Android 15/16 Pixel-inspired Material 3 wavy media scrubber.
- * Renders a smoothly scrolling sine wave on the active track while playing and
- * flattens into a crisp straight line when paused or while dragging.
+ * - Active track renders a calm, smoothly scrolling sine wave with both ends eased to center.
+ * - Paused or dragging smoothly flattens the wave into a crisp straight line.
+ * - Unified touch-down + drag gesture responds immediately with zero slop lag,
+ *   showing an MD3 floating time tooltip pill above the thumb while scrubbing.
  */
 @Composable
 private fun WavyMediaSlider(
     value: Float,
     isPlaying: Boolean,
     enabled: Boolean,
+    tooltipText: String?,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     var isDragging by remember { mutableStateOf(false) }
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
 
     val waveAmplitude by animateFloatAsState(
         targetValue = if (isPlaying && !isDragging) 1f else 0f,
@@ -1579,7 +1607,7 @@ private fun WavyMediaSlider(
         label = "wavyAmplitude",
     )
     val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.18f else 1f,
+        targetValue = if (isDragging) 1.22f else 1f,
         animationSpec = XmMotion.fastSpatial(),
         label = "wavyThumbScale",
     )
@@ -1589,7 +1617,7 @@ private fun WavyMediaSlider(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "wavyPhaseRad",
@@ -1599,57 +1627,46 @@ private fun WavyMediaSlider(
     }
 
     val activeColor = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.24f)
-    val inactiveColor = scheme.surfaceContainerHighest
+    val inactiveColor = scheme.onSurfaceVariant.copy(alpha = 0.26f)
+    val stopDotColor = if (enabled) scheme.primary.copy(alpha = 0.72f) else inactiveColor
+    val thumbHaloColor = scheme.primary.copy(alpha = 0.16f)
     val wavePath = remember { Path() }
+    val clampedValue = value.coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(38.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat() }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    isDragging = true
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onValueChange(fraction)
+                    onValueChange((down.position.x / width).coerceIn(0f, 1f))
+                    var currentX = down.position.x
+                    drag(down.id) { change ->
+                        change.consume()
+                        currentX += change.positionChange().x
+                        onValueChange((currentX / width).coerceIn(0f, 1f))
+                    }
+                    isDragging = false
                     onValueChangeFinished()
                 }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val fraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onValueChange(fraction)
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        onValueChangeFinished()
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onValueChangeFinished()
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onValueChange(fraction)
-                    },
-                )
             },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val centerY = size.height / 2f
-            val strokePx = 3.5.dp.toPx()
+            val strokePx = 4.dp.toPx()
             val thumbWidth = 4.dp.toPx() * thumbScale
-            val thumbHeight = 18.dp.toPx() * thumbScale
-            val thumbGap = 5.dp.toPx()
-            val horizontalPad = thumbWidth / 2f + 1.dp.toPx()
+            val thumbHeight = 20.dp.toPx() * thumbScale
+            val thumbGap = 6.dp.toPx()
+            val horizontalPad = 4.dp.toPx()
             val trackStart = horizontalPad
             val trackEnd = (size.width - horizontalPad).coerceAtLeast(trackStart)
-            val thumbX = trackStart + (trackEnd - trackStart) * value.coerceIn(0f, 1f)
+            val thumbX = trackStart + (trackEnd - trackStart) * clampedValue
 
             // Inactive track right of thumb.
             val inactiveStart = (thumbX + thumbGap).coerceAtMost(trackEnd)
@@ -1663,10 +1680,19 @@ private fun WavyMediaSlider(
                 )
             }
 
-            // Active track left of thumb: smooth sine wave when playing, straight line when paused/dragging.
+            // MD3 stop indicator dot at right end of track.
+            if (clampedValue < 0.96f && trackEnd - inactiveStart > 8.dp.toPx()) {
+                drawCircle(
+                    color = stopDotColor,
+                    radius = 2.dp.toPx(),
+                    center = Offset(trackEnd, centerY),
+                )
+            }
+
+            // Active track left of thumb: smooth sine wave with eased left & right ends.
             val activeEnd = (thumbX - thumbGap).coerceAtLeast(trackStart)
             if (activeEnd > trackStart) {
-                val ampPx = 2.8.dp.toPx() * waveAmplitude
+                val ampPx = 3.2.dp.toPx() * waveAmplitude
                 if (ampPx < 0.15f) {
                     drawLine(
                         color = activeColor,
@@ -1676,21 +1702,19 @@ private fun WavyMediaSlider(
                         cap = StrokeCap.Round,
                     )
                 } else {
-                    val wavelengthPx = 22.dp.toPx()
+                    val wavelengthPx = 28.dp.toPx()
                     val k = (2.0 * PI / wavelengthPx).toFloat()
-                    val stepPx = 2.dp.toPx()
+                    val fadeZone = (wavelengthPx * 0.45f).coerceAtMost((activeEnd - trackStart) * 0.45f)
+                    val stepPx = 1.5.dp.toPx()
                     wavePath.reset()
-                    var x = trackStart
-                    var first = true
-                    while (x <= activeEnd) {
-                        val edgeFade = ((activeEnd - x) / (wavelengthPx * 0.4f)).coerceIn(0f, 1f)
-                        val y = centerY + sin(x * k - phase) * ampPx * edgeFade
-                        if (first) {
-                            wavePath.moveTo(x, y)
-                            first = false
-                        } else {
-                            wavePath.lineTo(x, y)
-                        }
+                    wavePath.moveTo(trackStart, centerY)
+                    var x = trackStart + stepPx
+                    while (x < activeEnd) {
+                        val leftFade = if (fadeZone > 0f) ((x - trackStart) / fadeZone).coerceIn(0f, 1f) else 1f
+                        val rightFade = if (fadeZone > 0f) ((activeEnd - x) / fadeZone).coerceIn(0f, 1f) else 1f
+                        val envelope = minOf(leftFade, rightFade)
+                        val y = centerY + sin(x * k - phase) * ampPx * envelope
+                        wavePath.lineTo(x, y)
                         x += stepPx
                     }
                     wavePath.lineTo(activeEnd, centerY)
@@ -1706,6 +1730,16 @@ private fun WavyMediaSlider(
                 }
             }
 
+            // Subtle halo while dragging.
+            if (isDragging) {
+                drawRoundRect(
+                    color = thumbHaloColor,
+                    topLeft = Offset(thumbX - thumbWidth * 1.4f, centerY - thumbHeight * 0.68f),
+                    size = Size(thumbWidth * 2.8f, thumbHeight * 1.36f),
+                    cornerRadius = CornerRadius(thumbWidth * 1.4f, thumbWidth * 1.4f),
+                )
+            }
+
             // MD3 vertical capsule thumb.
             drawRoundRect(
                 color = activeColor,
@@ -1713,6 +1747,32 @@ private fun WavyMediaSlider(
                 size = Size(thumbWidth, thumbHeight),
                 cornerRadius = CornerRadius(thumbWidth / 2f, thumbWidth / 2f),
             )
+        }
+
+        // Floating MD3 time preview pill while scrubbing.
+        if (tooltipText != null && trackWidthPx > 0f) {
+            val pillHalfWidthPx = with(density) { 28.dp.toPx() }
+            val padPx = with(density) { 4.dp.toPx() }
+            val thumbCenterX = padPx + (trackWidthPx - padPx * 2f).coerceAtLeast(0f) * clampedValue
+            val clampedOffsetX = (thumbCenterX - pillHalfWidthPx)
+                .coerceIn(0f, (trackWidthPx - pillHalfWidthPx * 2f).coerceAtLeast(0f))
+            val offsetY = with(density) { (-34).dp.roundToPx() }
+            Surface(
+                shape = CircleShape,
+                color = scheme.inverseSurface,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset(clampedOffsetX.roundToInt(), offsetY) },
+            ) {
+                Text(
+                    text = tooltipText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }
