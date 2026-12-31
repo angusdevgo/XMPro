@@ -51,6 +51,8 @@ class AppStorage private constructor(
             if (bytes.size > MAX_STATE_BYTES) {
                 throw StorageException("too_large", "资料超过大小限制，未保存更改")
             }
+            val stateFile = File(directory, "state.json")
+            val backupFile = File(directory, "state.json.bak")
             val temporary = File(directory, "state.${UUID.randomUUID()}.tmp")
             try {
                 FileOutputStream(temporary).use { output ->
@@ -58,9 +60,19 @@ class AppStorage private constructor(
                     output.flush()
                     output.fd.sync()
                 }
+                if (stateFile.isFile) {
+                    // Best-effort snapshot of the last known-good state for crash recovery.
+                    runCatching {
+                        Files.copy(
+                            stateFile.toPath(),
+                            backupFile.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    }
+                }
                 Files.move(
                     temporary.toPath(),
-                    File(directory, "state.json").toPath(),
+                    stateFile.toPath(),
                     StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE,
                 )
@@ -142,8 +154,36 @@ class AppStorage private constructor(
                 } ?: throw StorageException("locked", "数据目录已被另一实例使用")
 
                 val stateFile = File(canonical, "state.json")
+                val backupFile = File(canonical, "state.json.bak")
                 val state = when {
-                    stateFile.isFile -> readState(stateFile)
+                    stateFile.isFile -> try {
+                        readState(stateFile)
+                    } catch (primaryError: StorageException) {
+                        if (backupFile.isFile) {
+                            val recovered = readState(backupFile)
+                            runCatching {
+                                Files.copy(
+                                    backupFile.toPath(),
+                                    stateFile.toPath(),
+                                    StandardCopyOption.REPLACE_EXISTING,
+                                )
+                            }
+                            recovered
+                        } else {
+                            throw primaryError
+                        }
+                    }
+                    backupFile.isFile -> {
+                        val recovered = readState(backupFile)
+                        runCatching {
+                            Files.copy(
+                                backupFile.toPath(),
+                                stateFile.toPath(),
+                                StandardCopyOption.REPLACE_EXISTING,
+                            )
+                        }
+                        recovered
+                    }
                     File(canonical, "state.backup").isFile -> throw StorageException(
                         "recovery_required",
                         "资料提交未完成，请保留资料目录并恢复备份",

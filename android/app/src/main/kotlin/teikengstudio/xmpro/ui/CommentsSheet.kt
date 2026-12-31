@@ -29,6 +29,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -322,8 +326,15 @@ fun SpeedSheet(
     speed: Float,
     onChange: (Float) -> Unit,
     onDismiss: () -> Unit,
+    canScopeToAlbum: Boolean = false,
+    isAlbumScoped: Boolean = false,
+    onChangeForAlbum: (Float?) -> Unit = {},
 ) {
     val presets = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+    var applyToAlbum by remember(isAlbumScoped) { mutableStateOf(isAlbumScoped) }
+    val applyValue: (Float) -> Unit = { value ->
+        if (canScopeToAlbum && applyToAlbum) onChangeForAlbum(value) else onChange(value)
+    }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -344,9 +355,59 @@ fun SpeedSheet(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            if (canScopeToAlbum) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = { applyToAlbum = false },
+                        shape = RoundedCornerShape(50),
+                        color = if (!applyToAlbum) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    ) {
+                        Text(
+                            "全局默认",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (!applyToAlbum) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = { applyToAlbum = true },
+                        shape = RoundedCornerShape(50),
+                        color = if (applyToAlbum) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    ) {
+                        Text(
+                            if (isAlbumScoped) "本专辑独立（已生效）" else "仅本专辑",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (applyToAlbum) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
             androidx.compose.material3.Slider(
                 value = speed,
-                onValueChange = { onChange(it) },
+                onValueChange = { applyValue(it) },
                 valueRange = MIN_SPEED..MAX_SPEED,
                 // Continuous: the value is snapped to SPEED_STEP on the way in, so
                 // tick marks would only add visual noise.
@@ -374,7 +435,7 @@ fun SpeedSheet(
                 presets.forEach { preset ->
                     val active = kotlin.math.abs(preset - speed) < 0.001f
                     Surface(
-                        onClick = { onChange(preset) },
+                        onClick = { applyValue(preset) },
                         shape = RoundedCornerShape(50),
                         color = if (active) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -395,10 +456,21 @@ fun SpeedSheet(
                     }
                 }
             }
-            TextButton(
-                onClick = { onChange(1f) },
+            Row(
                 modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
-            ) { Text("恢复 1.00×") }
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { applyValue(1f) }) { Text("恢复 1.00×") }
+                if (canScopeToAlbum && isAlbumScoped) {
+                    TextButton(
+                        onClick = {
+                            applyToAlbum = false
+                            onChangeForAlbum(null)
+                        },
+                    ) { Text("恢复继承全局") }
+                }
+            }
         }
     }
 }

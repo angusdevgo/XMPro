@@ -59,6 +59,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -73,8 +74,10 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -161,6 +164,7 @@ fun PlayerSheet(
     onSkip: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     onSpeedChange: (Float) -> Unit,
+    onAlbumSpeedChange: (Float?) -> Unit = {},
     onQuality: (String) -> Unit = {},
     onEffect: (String) -> Unit = {},
     onEffectStrength: (Int) -> Unit = {},
@@ -173,8 +177,15 @@ fun PlayerSheet(
     onVolume: (Float) -> Unit = {},
     onSelectQueue: (Int) -> Unit,
     onQueueRange: (Int?, Int?) -> Unit = { _, _ -> },
+    onRemoveQueueItem: (Int) -> Unit = {},
+    onReverseQueue: () -> Unit = {},
     onOpenAlbum: (String) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onAlbumSkipTrim: (Boolean, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onClearAlbumSkipOverride: () -> Unit = {},
+    onApplyRecommendedSkipToAlbum: () -> Unit = {},
+    onRefreshSkipRecommendation: () -> Unit = {},
+    onToggleEpisodeSkipDisabled: () -> Unit = {},
     onToggleDanmaku: () -> Unit = {},
     onDownload: (String?) -> Unit = {},
     commentsOpen: Boolean = false,
@@ -525,6 +536,8 @@ fun PlayerSheet(
                         }
 
                         // 4 MD3 tonal quick-action pills: Skip trim · Danmaku · Comments · Bookmark.
+                        val effectiveSkipActive = (state.albumOverride?.skipEnabled ?: state.skipTrimEnabled) &&
+                            !state.episodeSkipDisabled
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -534,8 +547,8 @@ fun PlayerSheet(
                         ) {
                             PlayerQuickActionPill(
                                 label = "跳过",
-                                icon = if (state.skipTrimEnabled) Icons.Filled.TaskAlt else Icons.Filled.SkipNext,
-                                active = state.skipTrimEnabled,
+                                icon = if (effectiveSkipActive) Icons.Filled.TaskAlt else Icons.Filled.SkipNext,
+                                active = effectiveSkipActive,
                                 enabled = track != null,
                                 onClick = { trimOpen = true },
                             )
@@ -827,6 +840,16 @@ fun PlayerSheet(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
+                if (state.queue.size > 1) {
+                    IconButton(onClick = onReverseQueue, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Filled.SwapVert,
+                            contentDescription = "倒序排列",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 TextButton(onClick = onStop) { Text("清空") }
             }
             AnimatedVisibility(visible = rangeOpen) {
@@ -913,6 +936,17 @@ fun PlayerSheet(
                         if (active) {
                             NowPlayingWave(isPlaying = state.isPlaying)
                         }
+                        IconButton(
+                            onClick = { onRemoveQueueItem(index) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "移出列表",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     if (!active && index < state.queue.lastIndex) {
                         HorizontalDivider(
@@ -927,18 +961,28 @@ fun PlayerSheet(
     }
 
     if (trimOpen) {
+        val hasAlbum = !track?.albumKey.isNullOrEmpty()
         AppBottomSheet(
             onDismissRequest = { trimOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             TrimSheet(
-                enabled = state.skipTrimEnabled,
-                mode = state.skipTrimMode,
-                intro = state.introSkipSeconds,
-                outro = state.outroSkipSeconds,
+                hasAlbum = hasAlbum,
+                globalEnabled = state.skipTrimEnabled,
+                globalMode = state.skipTrimMode,
+                globalIntro = state.introSkipSeconds,
+                globalOutro = state.outroSkipSeconds,
+                albumOverride = state.albumOverride,
+                episodeSkipDisabled = state.episodeSkipDisabled,
                 recommendedIntro = state.recommendedIntroSeconds,
                 recommendedOutro = state.recommendedOutroSeconds,
-                onChange = { on, head, tail, next -> onSkipTrim(on, head, tail, next) },
+                recommendedLoading = state.recommendedLoading,
+                onGlobalChange = { on, head, tail, next -> onSkipTrim(on, head, tail, next) },
+                onAlbumChange = { on, head, tail, next -> onAlbumSkipTrim(on, head, tail, next) },
+                onClearAlbumOverride = onClearAlbumSkipOverride,
+                onApplyRecommendedToAlbum = onApplyRecommendedSkipToAlbum,
+                onRefreshRecommendation = onRefreshSkipRecommendation,
+                onToggleEpisodeSkipDisabled = onToggleEpisodeSkipDisabled,
             )
         }
     }
@@ -948,6 +992,9 @@ fun PlayerSheet(
             speed = state.speed,
             onChange = onSpeedChange,
             onDismiss = { speedOpen = false },
+            canScopeToAlbum = !track?.albumKey.isNullOrEmpty(),
+            isAlbumScoped = state.albumOverride?.speed != null,
+            onChangeForAlbum = onAlbumSpeedChange,
         )
     }
 
@@ -1337,22 +1384,44 @@ fun QueueRow(track: Track, active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Head/tail trim editor: official Ximalaya recommended skip positions or manual seconds. */
+/** Head/tail trim editor: per-album or global scope, official recommendation, and episode opt-out. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun TrimSheet(
-    enabled: Boolean,
-    mode: String,
-    intro: Int,
-    outro: Int,
+    hasAlbum: Boolean,
+    globalEnabled: Boolean,
+    globalMode: String,
+    globalIntro: Int,
+    globalOutro: Int,
+    albumOverride: teikengstudio.xmpro.data.AlbumPlaybackOverride?,
+    episodeSkipDisabled: Boolean,
     recommendedIntro: Int?,
     recommendedOutro: Int?,
-    onChange: (Boolean, Int, Int, String) -> Unit,
+    recommendedLoading: Boolean,
+    onGlobalChange: (Boolean, Int, Int, String) -> Unit,
+    onAlbumChange: (Boolean, Int, Int, String) -> Unit,
+    onClearAlbumOverride: () -> Unit,
+    onApplyRecommendedToAlbum: () -> Unit,
+    onRefreshRecommendation: () -> Unit,
+    onToggleEpisodeSkipDisabled: () -> Unit,
 ) {
+    val hasAlbumSkip = albumOverride?.hasSkipOverride == true
+    var scopeAlbum by remember(hasAlbum, hasAlbumSkip) { mutableStateOf(hasAlbum && hasAlbumSkip) }
+    var confirmReplaceOpen by remember { mutableStateOf(false) }
+
+    val enabled = if (scopeAlbum) (albumOverride?.skipEnabled ?: globalEnabled) else globalEnabled
+    val mode = if (scopeAlbum) (albumOverride?.skipMode ?: globalMode) else globalMode
+    val intro = if (scopeAlbum) (albumOverride?.introSeconds ?: globalIntro) else globalIntro
+    val outro = if (scopeAlbum) (albumOverride?.outroSeconds ?: globalOutro) else globalOutro
+    val onChange: (Boolean, Int, Int, String) -> Unit = { on, head, tail, next ->
+        if (scopeAlbum) onAlbumChange(on, head, tail, next) else onGlobalChange(on, head, tail, next)
+    }
+
     val smart = mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
     val hasRecommended = recommendedIntro != null || recommendedOutro != null
     val recHead = recommendedIntro ?: 0
     val recTail = recommendedOutro ?: 0
+
     Column(Modifier.padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1366,11 +1435,48 @@ private fun TrimSheet(
                 onCheckedChange = { onChange(it, intro, outro, mode) },
             )
         }
+        if (hasAlbum) {
+            val scopes = listOf(true to "本专辑", false to "全局默认")
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+            ) {
+                scopes.forEachIndexed { index, (isAlbum, label) ->
+                    SegmentedButton(
+                        selected = scopeAlbum == isAlbum,
+                        onClick = { scopeAlbum = isAlbum },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = scopes.size),
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (scopeAlbum) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (hasAlbumSkip) "当前使用本专辑独立设置" else "未单独设置的项目继承全局",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (hasAlbumSkip) {
+                        TextButton(onClick = onClearAlbumOverride) {
+                            Text("恢复继承全局", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
         Text(
             if (smart) {
                 "优先按喜马拉雅官方推荐的片头片尾位置自动跳过。"
             } else {
-                "按固定秒数跳过每集开头与结尾，片尾到点后自动切下一集。"
+                "按固定秒数跳过每集开头与结尾，设为 0 则不跳过。"
             },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1383,7 +1489,7 @@ private fun TrimSheet(
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 14.dp),
+                .padding(top = 12.dp),
         ) {
             trimModes.forEachIndexed { index, (value, label) ->
                 SegmentedButton(
@@ -1400,7 +1506,7 @@ private fun TrimSheet(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp),
+                    .padding(top = 12.dp),
             ) {
                 Row(
                     Modifier
@@ -1410,26 +1516,45 @@ private fun TrimSheet(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "已为你定位该专辑片头片尾",
+                            "官方推荐值",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            "建议位置：片头 ${recHead}s · 片尾 ${recTail}s",
+                            "片头 ${recHead}s · 片尾 ${recTail}s",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
-                    if (!smart) {
+                    if (hasAlbum) {
+                        IconButton(
+                            onClick = onRefreshRecommendation,
+                            enabled = !recommendedLoading,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "刷新推荐",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Surface(
-                            onClick = { onChange(true, recHead, recTail, mode) },
+                            onClick = {
+                                if (hasAlbumSkip) {
+                                    confirmReplaceOpen = true
+                                } else {
+                                    scopeAlbum = true
+                                    onApplyRecommendedToAlbum()
+                                }
+                            },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
                         ) {
                             Text(
-                                "定位到建议位置",
+                                "应用到本专辑",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 fontWeight = FontWeight.Medium,
@@ -1439,20 +1564,33 @@ private fun TrimSheet(
                     }
                 }
             }
-        } else if (smart) {
+        } else if (hasAlbum) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp),
+                    .padding(top = 12.dp),
             ) {
-                Text(
-                    "当前专辑暂无官方推荐位置，可切换为「手动」自定义秒数。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (recommendedLoading) "正在获取官方建议…" else "当前专辑暂无官方建议，可切换「手动」自定义秒数。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onRefreshRecommendation,
+                        enabled = !recommendedLoading,
+                    ) {
+                        Text("获取建议", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
         if (!smart) {
@@ -1469,12 +1607,40 @@ private fun TrimSheet(
                 onChange = { onChange(enabled, intro, it, mode) },
             )
         }
-        TextButton(
-            onClick = { onChange(false, intro, outro, mode) },
-            modifier = Modifier.padding(bottom = 12.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("关闭跳过头尾")
+            TextButton(onClick = onToggleEpisodeSkipDisabled) {
+                Text(if (episodeSkipDisabled) "恢复本集自动跳过" else "本集不跳过")
+            }
+            TextButton(onClick = { onChange(false, intro, outro, mode) }) {
+                Text("关闭跳过头尾")
+            }
         }
+    }
+
+    if (confirmReplaceOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmReplaceOpen = false },
+            title = { Text("替换本专辑设置") },
+            text = { Text("应用后会替换本专辑当前的片头和片尾设置。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReplaceOpen = false
+                        scopeAlbum = true
+                        onApplyRecommendedToAlbum()
+                    },
+                ) { Text("确认应用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplaceOpen = false }) { Text("取消") }
+            },
+        )
     }
 }
 

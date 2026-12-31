@@ -171,8 +171,11 @@ class XmlyHttp(
         }
         for (attempt in 0 until MAX_ATTEMPTS) {
             awaitCooldown(origin)
+            val startedAt = System.currentTimeMillis()
             try {
                 val outcome = send(method, origin, path, query, body, form, credentials, signed, responseLimit, headers)
+                val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                teikengstudio.xmpro.data.AppLogger.http(method, path, outcome.status, elapsed)
                 return interpret(
                     outcome = outcome,
                     origin = origin,
@@ -181,6 +184,8 @@ class XmlyHttp(
                     readOnly = readOnly,
                 )
             } catch (retry: Retryable) {
+                val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                teikengstudio.xmpro.data.AppLogger.http(method, path, 0, elapsed, "retry#${attempt + 1}")
                 if (!readOnly || attempt == MAX_ATTEMPTS - 1) {
                     throw XmlyException(
                         if (readOnly) "network" else "uncertain",
@@ -188,6 +193,8 @@ class XmlyHttp(
                     )
                 }
             } catch (io: IOException) {
+                val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                teikengstudio.xmpro.data.AppLogger.http(method, path, -1, elapsed, io.javaClass.simpleName)
                 // Evict stale sockets before retrying so a half-open connection
                 // after Wi-Fi/cellular switch does not poison subsequent attempts.
                 resetConnections()

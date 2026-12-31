@@ -563,6 +563,7 @@ fun ShellScreen(
                                 onSkip = viewModel::skipBy,
                                 onSeek = viewModel::seekTo,
                                 onSpeedChange = viewModel::setSpeed,
+                                onAlbumSpeedChange = viewModel::setAlbumSpeed,
                                 onQuality = { quality -> viewModel.setQuality(quality, applyImmediately = true) },
                                 onEffect = viewModel::setEffect,
                                 onEffectStrength = viewModel::setEffectStrength,
@@ -577,11 +578,18 @@ fun ShellScreen(
                                     viewModel.playQueue(state.queue, index)
                                 },
                                 onQueueRange = viewModel::setQueueRange,
+                                onRemoveQueueItem = viewModel::removeFromQueue,
+                                onReverseQueue = viewModel::reverseQueue,
                                 onOpenAlbum = { albumId ->
                                     playerOpen = false
                                     viewModel.openAlbum(albumId)
                                 },
                                 onSkipTrim = viewModel::setSkipTrim,
+                                onAlbumSkipTrim = viewModel::setAlbumSkipTrim,
+                                onClearAlbumSkipOverride = viewModel::clearAlbumSkipOverride,
+                                onApplyRecommendedSkipToAlbum = viewModel::applyRecommendedSkipToAlbum,
+                                onRefreshSkipRecommendation = viewModel::refreshSkipRecommendation,
+                                onToggleEpisodeSkipDisabled = viewModel::toggleEpisodeSkipDisabled,
                                 onToggleDanmaku = { viewModel.setDanmakuEnabled(!state.danmakuEnabled) },
                                 onDownload = { quality -> state.playing?.let { viewModel.downloadTracks(listOf(it), quality) } },
                                 commentsOpen = state.commentsOpen,

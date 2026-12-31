@@ -226,10 +226,15 @@ data class UiState(
     val skipTrimMode: String = teikengstudio.xmpro.player.SmartSkip.MODE_SMART,
     val introSkipSeconds: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_SECONDS,
     val outroSkipSeconds: Int = teikengstudio.xmpro.data.DEFAULT_SKIP_SECONDS,
+    /** Active album's playback overrides (skip/speed/volume); null means inheriting global. */
+    val albumOverride: teikengstudio.xmpro.data.AlbumPlaybackOverride? = null,
+    /** True when automatic head/tail skip is disabled only for the current episode. */
+    val episodeSkipDisabled: Boolean = false,
     /** Official Ximalaya recommended intro/outro seconds for the playing album (null if unavailable). */
     val recommendedIntroSeconds: Int? = null,
     val recommendedOutroSeconds: Int? = null,
     val recommendedAlbumId: String = "",
+    val recommendedLoading: Boolean = false,
     val dynamicColor: Boolean = false,
     val seedColor: Int = teikengstudio.xmpro.ui.theme.DefaultSeedArgb,
     /** Open social sheet: null closed, otherwise 关注 / 粉丝 / 订阅 / 收藏. */
@@ -310,8 +315,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private var queueAlbumTotal = 0
     /** Tracks the episode that already triggered manual outro skip to avoid repeats. */
     private var outroSkippedTrackId: String? = null
-    private val skipSegmentCache = ConcurrentHashMap<String, AlbumSkipSegment>()
-    private val skipSegmentMissing = ConcurrentHashMap.newKeySet<String>()
+    /** Episode-scoped temporary opt-out from automatic head/tail skipping. */
+    private var episodeSkipDisabledTrackId: String? = null
+    /** Episode that the user manually scrubbed, suppressing automatic outro skip. */
+    private var manualSeekTrackId: String? = null
+    private val skipSegmentCache = ConcurrentHashMap<String, Pair<AlbumSkipSegment, Long>>()
+    private val skipSegmentMissing = ConcurrentHashMap<String, Long>()
     /** Guards the automatic recovery so a dead stream cannot loop for ever. */
     private var recoverTrack: String? = null
     private var recoverAttempts = 0
@@ -1843,6 +1852,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         android.util.Log.i("XMProQueue", "playQueue in=${queue.size} idx=$index keepFull=$keepFull keepRange=$keepRange prevAll=${previous.queueAll.size} prevQueue=${previous.queue.size}")
         lastPlayStartedAt = System.currentTimeMillis()
         outroSkippedTrackId = null
+        episodeSkipDisabledTrackId = null
+        manualSeekTrackId = null
         // Report the outgoing track before the player swaps media.
         if (sessionTrack != null && sessionTrack?.id != track.id) {
             syncProgress()
@@ -1897,12 +1908,16 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 // A newer tap already won; drop this result instead of overriding it.
                 if (request != playRequest) return@launch
                 val albumKey = played.albumKey.ifEmpty { track.albumKey }
-                val cachedSegment = skipSegmentCache[albumKey]
+                val override = container.albumOverride(albumKey)
+                val effectiveSkip = resolveEffectiveSkip(albumKey, override)
+                val effectiveSpeed = normalizeSpeed(override?.speed ?: container.playSpeed())
+                val effectiveVolume = (override?.volume ?: container.playVolume()).coerceIn(0f, 1f)
+                val cachedSegment = cachedSkipSegment(albumKey)
                 val needsSmartLookup = albumKey.isNotEmpty() &&
                     cachedSegment == null &&
-                    albumKey !in skipSegmentMissing &&
-                    _state.value.skipTrimEnabled &&
-                    _state.value.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
+                    !isSkipSegmentMissing(albumKey) &&
+                    effectiveSkip.enabled &&
+                    effectiveSkip.mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
                 val segment = if (cachedSegment != null) {
                     cachedSegment
                 } else if (needsSmartLookup) {
@@ -1910,7 +1925,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 } else {
                     null
                 }
-                if (segment == null && albumKey.isNotEmpty() && albumKey !in skipSegmentMissing) {
+                if (segment == null && albumKey.isNotEmpty() && !isSkipSegmentMissing(albumKey)) {
                     viewModelScope.launch {
                         val fetched = ensureSkipSegment(albumKey)
                         if (_state.value.playing?.albumKey == albumKey) {
@@ -1918,19 +1933,23 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         }
                     }
                 }
-                applyRecommendedSkipState(albumKey, segment)
-                val startAt = if (resumePositionMs > 0) {
-                    resumePositionMs
-                } else {
-                    introSeekMs(played.duration, albumKey)
-                }
-                playback.setVolume(_state.value.playVolume)
-                playback.setSpeed(_state.value.speed)
+                applyRecommendedSkipState(albumKey, segment, effectiveSkip)
                 // The resolve payload does not always carry the length, but the
                 // catalogue entry does; the notification needs it to show a total.
                 val durationSeconds = played.duration.takeIf { it > 0 }
                     ?: queue.getOrNull(index)?.duration
                     ?: 0.0
+                val introPlan = if (resumePositionMs > 0) {
+                    IntroSeekPlan(startMs = resumePositionMs, notice = null, disableEpisode = false)
+                } else {
+                    planIntroSeek(durationSeconds, albumKey, effectiveSkip)
+                }
+                if (introPlan.disableEpisode) {
+                    episodeSkipDisabledTrackId = played.id
+                }
+                val startAt = introPlan.startMs
+                playback.setVolume(effectiveVolume)
+                playback.setSpeed(effectiveSpeed)
                 playback.start(
                     url = url,
                     title = played.title,
@@ -1949,6 +1968,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     sessionTrack = played
                     sessionStartedAt = teikengstudio.xmpro.api.ServerClock.now()
                     sessionIdentity = container.activeAccount
+                    if (introPlan.notice != null) {
+                        teikengstudio.xmpro.data.AppLogger.record("SKIP", "${played.title}: ${introPlan.notice}")
+                    }
                     _state.update {
                         it.copy(
                             playing = played,
@@ -1956,6 +1978,11 @@ class MainViewModel(private val context: Context, private val container: AppCont
                             playingAvailableQualities = availableQualities,
                             qualitySwitching = false,
                             restoredSession = false,
+                            speed = effectiveSpeed,
+                            playVolume = effectiveVolume,
+                            albumOverride = override,
+                            episodeSkipDisabled = introPlan.disableEpisode,
+                            message = introPlan.notice ?: it.message,
                         )
                     }
                     prefetchDanmaku(played.number)
@@ -2002,13 +2029,19 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
         var lastError: Exception? = null
         val delays = longArrayOf(0L, 1_000L, 2_500L)
-        for (waitMs in delays) {
+        for ((attempt, waitMs) in delays.withIndex()) {
             if (waitMs > 0) delay(waitMs)
             if (request != playRequest) return null
             try {
                 return withContext(Dispatchers.IO) {
-                    container.client(container.activeAccount)
-                        .resolve(trackNumber, quality, preferDataSaver = dataSaver)
+                    val client = container.client(container.activeAccount)
+                    if (attempt > 0) client.invalidateResolvedAudio(trackNumber)
+                    client.resolve(
+                        trackNumber,
+                        quality,
+                        preferDataSaver = dataSaver,
+                        bypassCache = attempt > 0,
+                    )
                 }
             } catch (error: Exception) {
                 lastError = error
@@ -2097,6 +2130,48 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val index = window.indexOfFirst { it.id == current.playing?.id }.coerceAtLeast(0)
         _state.update {
             it.copy(queueAll = full, queue = window, queueIndex = index, queueFrom = start, queueTo = end)
+        }
+        publishQueue()
+    }
+
+    /** Removes a single item from the active queue without interrupting other episodes. */
+    fun removeFromQueue(index: Int) {
+        val current = _state.value
+        val target = current.queue.getOrNull(index) ?: return
+        if (current.queue.size <= 1) {
+            stopPlayback()
+            return
+        }
+        val nextQueue = current.queue.toMutableList().apply { removeAt(index) }
+        val nextAll = current.queueAll.filterNot { it.id == target.id }
+        val playingId = current.playing?.id
+        if (playingId == target.id) {
+            val nextIndex = index.coerceAtMost(nextQueue.lastIndex)
+            _state.update { it.copy(queue = nextQueue, queueAll = nextAll, queueIndex = nextIndex) }
+            publishQueue()
+            playQueue(nextQueue, nextIndex)
+            return
+        }
+        val nextIndex = nextQueue.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
+        _state.update { it.copy(queue = nextQueue, queueAll = nextAll, queueIndex = nextIndex) }
+        publishQueue()
+    }
+
+    /** Reverses the current play queue while keeping the active episode anchored. */
+    fun reverseQueue() {
+        val current = _state.value
+        if (current.queue.size <= 1) return
+        val reversed = current.queue.asReversed()
+        val reversedAll = current.queueAll.asReversed()
+        val playingId = current.playing?.id
+        val nextIndex = reversed.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
+        _state.update {
+            it.copy(
+                queue = reversed,
+                queueAll = reversedAll,
+                queueIndex = nextIndex,
+                message = "已倒序排列播放列表",
+            )
         }
         publishQueue()
     }
@@ -2466,12 +2541,42 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
     }
 
-    /** Applies a speed picked in the player sheet and remembers it. */
+    /** Applies a speed picked in the player sheet and remembers it globally (or clears album override). */
     fun setSpeed(speed: Float) {
         val value = normalizeSpeed(speed)
         playback.setSpeed(value)
         container.setPlaySpeed(value)
-        _state.update { it.copy(speed = value) }
+        val albumKey = _state.value.playing?.albumKey.orEmpty()
+        val existing = if (albumKey.isNotEmpty()) container.albumOverride(albumKey) else null
+        if (existing?.speed != null) {
+            val next = existing.copy(speed = null)
+            runCatching { container.setAlbumOverride(albumKey, next) }
+            _state.update { it.copy(speed = value, albumOverride = next.takeIf { o -> !o.isEmpty }) }
+        } else {
+            _state.update { it.copy(speed = value) }
+        }
+    }
+
+    /** Sets or clears a per-album playback speed override for the playing album. */
+    fun setAlbumSpeed(speed: Float?) {
+        val albumKey = _state.value.playing?.albumKey.orEmpty()
+        if (albumKey.isEmpty()) {
+            if (speed != null) setSpeed(speed)
+            return
+        }
+        val normalized = speed?.let { normalizeSpeed(it) }
+        val base = container.albumOverride(albumKey) ?: teikengstudio.xmpro.data.AlbumPlaybackOverride()
+        val next = base.copy(speed = normalized)
+        runCatching { container.setAlbumOverride(albumKey, next) }
+        val effective = normalized ?: normalizeSpeed(container.playSpeed())
+        playback.setSpeed(effective)
+        _state.update {
+            it.copy(
+                speed = effective,
+                albumOverride = next.takeIf { o -> !o.isEmpty },
+                message = if (normalized != null) "已为本专辑保存倍速" else "已恢复继承全局倍速",
+            )
+        }
     }
 
     /** Switches the sound preset; the service listens on [EffectBus]. */
@@ -2822,6 +2927,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
     }
 
     fun seekTo(positionMs: Long) {
+        // Record manual scrub so automatic outro skip does not fight the user.
+        manualSeekTrackId = _state.value.playing?.id
         playback.seekTo(positionMs)
         persistSession(positionMs)
         // The ticker is cancelled while paused, so the bar would freeze otherwise.
@@ -3011,11 +3118,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
         val trimmed = mode.ifEmpty { teikengstudio.xmpro.player.SmartSkip.MODE_SMART }
         runCatching { container.setSkipTrim(enabled, head, tail, trimmed) }
         val activeAlbum = _state.value.playing?.albumKey.orEmpty()
-        val hasOfficial = activeAlbum.isNotEmpty() && skipSegmentCache[activeAlbum]?.hasAnySkip == true
-        teikengstudio.xmpro.player.SmartSkip.setMode(trimmed)
+        val effective = resolveEffectiveSkip(activeAlbum)
+        val hasOfficial = activeAlbum.isNotEmpty() && cachedSkipSegment(activeAlbum)?.hasAnySkip == true
+        teikengstudio.xmpro.player.SmartSkip.setMode(effective.mode)
         // When official recommended timestamps exist for this album, use exact
         // seek/advance rather than silence chopping.
-        teikengstudio.xmpro.player.SmartSkip.setEnabled(enabled && !hasOfficial)
+        teikengstudio.xmpro.player.SmartSkip.setEnabled(effective.enabled && !hasOfficial)
         _state.update {
             it.copy(
                 skipTrimEnabled = enabled,
@@ -3024,12 +3132,129 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 outroSkipSeconds = tail,
             )
         }
-        if (enabled && trimmed == teikengstudio.xmpro.player.SmartSkip.MODE_SMART && activeAlbum.isNotEmpty() && !hasOfficial) {
+        if (effective.enabled && effective.mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART && activeAlbum.isNotEmpty() && !hasOfficial) {
             viewModelScope.launch {
                 val seg = ensureSkipSegment(activeAlbum)
-                applyRecommendedSkipState(activeAlbum, seg)
+                applyRecommendedSkipState(activeAlbum, seg, effective)
             }
         }
+    }
+
+    /** Saves a per-album head/tail skip override for the currently playing album. */
+    fun setAlbumSkipTrim(enabled: Boolean, intro: Int, outro: Int, mode: String) {
+        val albumKey = _state.value.playing?.albumKey.orEmpty()
+        if (albumKey.isEmpty()) {
+            setSkipTrim(enabled, intro, outro, mode)
+            return
+        }
+        val head = intro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_SECONDS)
+        val tail = outro.coerceIn(0, teikengstudio.xmpro.data.MAX_SKIP_SECONDS)
+        val trimmed = if (mode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL) {
+            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL
+        } else {
+            teikengstudio.xmpro.player.SmartSkip.MODE_SMART
+        }
+        val base = container.albumOverride(albumKey) ?: teikengstudio.xmpro.data.AlbumPlaybackOverride()
+        val next = base.copy(
+            skipEnabled = enabled,
+            skipMode = trimmed,
+            introSeconds = head,
+            outroSeconds = tail,
+        )
+        runCatching { container.setAlbumOverride(albumKey, next) }
+        val effective = resolveEffectiveSkip(albumKey, next)
+        val hasOfficial = cachedSkipSegment(albumKey)?.hasAnySkip == true
+        teikengstudio.xmpro.player.SmartSkip.setMode(effective.mode)
+        teikengstudio.xmpro.player.SmartSkip.setEnabled(effective.enabled && !hasOfficial)
+        _state.update { it.copy(albumOverride = next) }
+        if (effective.enabled && effective.mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART && !hasOfficial) {
+            viewModelScope.launch {
+                val seg = ensureSkipSegment(albumKey)
+                applyRecommendedSkipState(albumKey, seg, effective)
+            }
+        }
+    }
+
+    /** Clears per-album skip settings so the album inherits the global configuration. */
+    fun clearAlbumSkipOverride() {
+        val albumKey = _state.value.playing?.albumKey.orEmpty()
+        if (albumKey.isEmpty()) return
+        val existing = container.albumOverride(albumKey) ?: return
+        val next = existing.withoutSkip()
+        runCatching { container.setAlbumOverride(albumKey, next) }
+        val effective = resolveEffectiveSkip(albumKey, next.takeIf { !it.isEmpty })
+        val hasOfficial = cachedSkipSegment(albumKey)?.hasAnySkip == true
+        teikengstudio.xmpro.player.SmartSkip.setMode(effective.mode)
+        teikengstudio.xmpro.player.SmartSkip.setEnabled(effective.enabled && !hasOfficial)
+        _state.update {
+            it.copy(
+                albumOverride = next.takeIf { o -> !o.isEmpty },
+                message = "已恢复继承全局设置",
+            )
+        }
+    }
+
+    /** Persists the official recommended head/tail skip seconds to the current album override. */
+    fun applyRecommendedSkipToAlbum() {
+        val current = _state.value
+        val albumKey = current.playing?.albumKey.orEmpty()
+        val recHead = current.recommendedIntroSeconds ?: 0
+        val recTail = current.recommendedOutroSeconds ?: 0
+        if (albumKey.isEmpty() || (recHead <= 0 && recTail <= 0)) {
+            _state.update { it.copy(message = "当前专辑暂无可用建议") }
+            return
+        }
+        setAlbumSkipTrim(
+            enabled = true,
+            intro = recHead,
+            outro = recTail,
+            mode = teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL,
+        )
+        _state.update { it.copy(message = "已应用到本专辑（片头 ${recHead}s · 片尾 ${recTail}s）") }
+    }
+
+    /** Forces a fresh lookup of the official skip recommendation for the playing album. */
+    fun refreshSkipRecommendation() {
+        val albumKey = _state.value.playing?.albumKey.orEmpty()
+        if (albumKey.isEmpty()) return
+        skipSegmentCache.remove(albumKey)
+        skipSegmentMissing.remove(albumKey)
+        _state.update { it.copy(recommendedLoading = true) }
+        viewModelScope.launch {
+            val fetched = ensureSkipSegment(albumKey, forceRefresh = true)
+            applyRecommendedSkipState(albumKey, fetched)
+            _state.update {
+                it.copy(
+                    recommendedLoading = false,
+                    message = if (fetched?.hasAnySkip == true) {
+                        "已刷新推荐：片头 ${fetched.effectiveHeadMs / 1000}s · 片尾 ${fetched.effectiveTailMs / 1000}s"
+                    } else {
+                        "当前专辑暂无官方建议"
+                    },
+                )
+            }
+        }
+    }
+
+    /** Toggles temporary auto-skip opt-out for the currently playing episode only. */
+    fun toggleEpisodeSkipDisabled() {
+        val playingId = _state.value.playing?.id ?: return
+        val nextDisabled = episodeSkipDisabledTrackId != playingId
+        episodeSkipDisabledTrackId = if (nextDisabled) playingId else null
+        _state.update {
+            it.copy(
+                episodeSkipDisabled = nextDisabled,
+                message = if (nextDisabled) "已关闭本集自动跳过" else "已恢复本集自动跳过",
+            )
+        }
+    }
+
+    /** Exports redacted runtime diagnostics text for sharing. */
+    fun exportRuntimeLogs(): String {
+        val version = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+        }.getOrDefault("unknown")
+        return teikengstudio.xmpro.data.AppLogger.export(version)
     }
 
     fun setUpdateMirror(mirror: String) {
@@ -3438,29 +3663,85 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * [trackSeconds] is the catalogue duration, which is known before playback
      * starts; the running player has no duration yet at that point.
      */
-    private suspend fun ensureSkipSegment(albumId: String): AlbumSkipSegment? {
+    private data class EffectiveSkip(
+        val enabled: Boolean,
+        val mode: String,
+        val introSeconds: Int,
+        val outroSeconds: Int,
+        val fromAlbum: Boolean,
+    )
+
+    private data class IntroSeekPlan(
+        val startMs: Long,
+        val notice: String?,
+        val disableEpisode: Boolean,
+    )
+
+    private fun resolveEffectiveSkip(
+        albumId: String,
+        override: teikengstudio.xmpro.data.AlbumPlaybackOverride? = container.albumOverride(albumId),
+    ): EffectiveSkip {
+        val current = _state.value
+        val hasSkip = override?.hasSkipOverride == true
+        return EffectiveSkip(
+            enabled = override?.skipEnabled ?: current.skipTrimEnabled,
+            mode = override?.skipMode ?: current.skipTrimMode,
+            introSeconds = override?.introSeconds ?: current.introSkipSeconds,
+            outroSeconds = override?.outroSeconds ?: current.outroSkipSeconds,
+            fromAlbum = hasSkip,
+        )
+    }
+
+    private fun cachedSkipSegment(albumId: String): AlbumSkipSegment? {
         if (albumId.isEmpty()) return null
-        skipSegmentCache[albumId]?.let { return it }
-        if (albumId in skipSegmentMissing) return null
+        val entry = skipSegmentCache[albumId] ?: return null
+        if (System.currentTimeMillis() - entry.second > SKIP_SEGMENT_TTL_MS) {
+            skipSegmentCache.remove(albumId)
+            return null
+        }
+        return entry.first
+    }
+
+    private fun isSkipSegmentMissing(albumId: String): Boolean {
+        val at = skipSegmentMissing[albumId] ?: return false
+        if (System.currentTimeMillis() - at > SKIP_SEGMENT_TTL_MS) {
+            skipSegmentMissing.remove(albumId)
+            return false
+        }
+        return true
+    }
+
+    private suspend fun ensureSkipSegment(albumId: String, forceRefresh: Boolean = false): AlbumSkipSegment? {
+        if (albumId.isEmpty()) return null
+        if (!forceRefresh) {
+            cachedSkipSegment(albumId)?.let { return it }
+            if (isSkipSegmentMissing(albumId)) return null
+        }
         val fetched = runCatching {
             withContext(Dispatchers.IO) {
                 container.client(container.activeAccount).skipSegment(albumId)
             }
         }.getOrNull()
+        val now = System.currentTimeMillis()
         if (fetched != null && fetched.hasAnySkip) {
-            skipSegmentCache[albumId] = fetched
+            skipSegmentMissing.remove(albumId)
+            skipSegmentCache[albumId] = fetched to now
             return fetched
         }
         if (fetched != null) {
-            skipSegmentMissing.add(albumId)
+            skipSegmentCache.remove(albumId)
+            skipSegmentMissing[albumId] = now
         }
         return null
     }
 
-    private fun applyRecommendedSkipState(albumId: String, segment: AlbumSkipSegment?) {
+    private fun applyRecommendedSkipState(
+        albumId: String,
+        segment: AlbumSkipSegment?,
+        effective: EffectiveSkip = resolveEffectiveSkip(albumId),
+    ) {
         val hasOfficial = segment?.hasAnySkip == true
-        val current = _state.value
-        if (current.skipTrimEnabled && current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART) {
+        if (effective.enabled && effective.mode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART) {
             teikengstudio.xmpro.player.SmartSkip.setEnabled(!hasOfficial)
         }
         _state.update {
@@ -3472,16 +3753,45 @@ class MainViewModel(private val context: Context, private val container: AppCont
         }
     }
 
-    private fun introSeekMs(trackSeconds: Double, albumId: String = _state.value.playing?.albumKey.orEmpty()): Long {
-        val current = _state.value
-        if (!current.skipTrimEnabled) return 0L
-        val introMs = when (current.skipTrimMode) {
-            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL -> current.introSkipSeconds * 1000L
-            else -> skipSegmentCache[albumId]?.effectiveHeadMs?.toLong() ?: 0L
+    private fun planIntroSeek(
+        trackSeconds: Double,
+        albumId: String,
+        effective: EffectiveSkip,
+    ): IntroSeekPlan {
+        if (!effective.enabled) return IntroSeekPlan(0L, null, false)
+        val seg = cachedSkipSegment(albumId)
+        val introMs = when (effective.mode) {
+            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL -> effective.introSeconds * 1000L
+            else -> seg?.effectiveHeadMs?.toLong() ?: 0L
         }
-        if (introMs <= 0L) return 0L
-        val basis = if (trackSeconds > 1) (trackSeconds * 1000).toLong() else current.durationMs
-        return if (basis > 0) introMs.coerceAtMost((basis - 2000L).coerceAtLeast(0L)) else introMs
+        val outroMs = when (effective.mode) {
+            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL -> effective.outroSeconds * 1000L
+            else -> seg?.effectiveTailMs?.toLong() ?: 0L
+        }
+        if (introMs <= 0L && outroMs <= 0L) return IntroSeekPlan(0L, null, false)
+        val basis = if (trackSeconds > 1) (trackSeconds * 1000).toLong() else _state.value.durationMs
+        if (basis > 0L) {
+            if (introMs + outroMs >= basis) {
+                return IntroSeekPlan(
+                    startMs = 0L,
+                    notice = "片头和片尾合计不小于本集时长，已关闭本集自动跳过",
+                    disableEpisode = true,
+                )
+            }
+            if (basis < introMs + outroMs + 2000L) {
+                return IntroSeekPlan(
+                    startMs = 0L,
+                    notice = "本集较短，将完整播放",
+                    disableEpisode = true,
+                )
+            }
+        }
+        if (introMs <= 0L) return IntroSeekPlan(0L, null, false)
+        return IntroSeekPlan(
+            startMs = introMs,
+            notice = "已跳过片头 ${introMs / 1000} 秒",
+            disableEpisode = false,
+        )
     }
 
     private fun startTicker() {
@@ -3494,15 +3804,18 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 val current = _state.value
                 if (sleepTimerExpired(current)) return@launch
                 val duration = current.durationMs
-                val outro = if (!current.skipTrimEnabled) {
-                    0L
-                } else if (current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL) {
-                    current.outroSkipSeconds * 1000L
-                } else {
-                    val albumKey = current.playing?.albumKey.orEmpty()
-                    skipSegmentCache[albumKey]?.effectiveTailMs?.toLong() ?: 0L
-                }
                 val playingId = current.playing?.id
+                val albumKey = current.playing?.albumKey.orEmpty()
+                val effective = resolveEffectiveSkip(albumKey, current.albumOverride)
+                val skipSuppressed = playingId != null &&
+                    (playingId == episodeSkipDisabledTrackId || playingId == manualSeekTrackId)
+                val outro = if (!effective.enabled || skipSuppressed) {
+                    0L
+                } else if (effective.mode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL) {
+                    effective.outroSeconds * 1000L
+                } else {
+                    cachedSkipSegment(albumKey)?.effectiveTailMs?.toLong() ?: 0L
+                }
                 val now = System.currentTimeMillis()
                 if (
                     outro > 0 &&
@@ -3516,6 +3829,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 ) {
                     // Skip the credits by rolling to the next episode once per track.
                     outroSkippedTrackId = playingId
+                    teikengstudio.xmpro.data.AppLogger.record("SKIP", "跳过片尾 ${outro / 1000}s -> 下一集")
                     val (list, base) = activeQueueAndIndex(current)
                     if (base < list.lastIndex) {
                         lastAdvanceAt = now
@@ -4088,6 +4402,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         private const val QUEUE_PAGE_FETCH = 3
         /** Prefetched resolved URLs stay valid for 15 minutes before re-resolving. */
         private const val PREFETCH_TTL_MS = 15 * 60 * 1000L
+        /** Official skip-segment recommendations stay cached for 30 minutes before refresh. */
+        private const val SKIP_SEGMENT_TTL_MS = 30 * 60 * 1000L
     }
 
     override fun onCleared() {

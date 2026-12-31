@@ -45,8 +45,30 @@ class XmlyClient(
     private val metadata = object : LinkedHashMap<String, Track>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Track>?): Boolean = size > 512
     }
+    private val resolvedCache = object : LinkedHashMap<String, Pair<ResolvedAudio, Long>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ResolvedAudio, Long>>?): Boolean =
+            size > 128
+    }
     @Volatile
     private var cachedQuota: Pair<Quota, Instant>? = null
+
+    /** Invalidates cached resolved play URLs for [number] (e.g. after a playback error). */
+    fun invalidateResolvedAudio(number: String) {
+        val id = runCatching { xmlyIdentifier(number) }.getOrDefault(number)
+        if (id.isEmpty()) return
+        val prefix = "$id|"
+        synchronized(resolvedCache) {
+            val iterator = resolvedCache.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().key.startsWith(prefix)) iterator.remove()
+            }
+        }
+    }
+
+    /** Clears all cached play URLs for this client. */
+    fun clearResolvedCache() {
+        synchronized(resolvedCache) { resolvedCache.clear() }
+    }
 
     /** Unauthenticated mobile GET used by the public index endpoints. */
     fun getMobile(path: String, query: Map<String, String> = emptyMap()): JSONObject =
@@ -559,12 +581,25 @@ class XmlyClient(
         number: String,
         quality: String = "auto",
         preferDataSaver: Boolean = false,
+        bypassCache: Boolean = false,
     ): ResolvedAudio {
         val requested = if (quality == "auto") "auto" else quality.lowercase()
         if (requested != "auto" && requested !in QUALITIES) {
             throw XmlyException("invalid_quality", "音质设置无效", definitive = true)
         }
         val id = xmlyIdentifier(number)
+        val cacheKey = "$id|$requested|${if (preferDataSaver) "1" else "0"}"
+        val nowMs = clock().toEpochMilli()
+        if (!bypassCache) {
+            val cached = synchronized(resolvedCache) {
+                resolvedCache[cacheKey]?.takeIf { (_, expiresAt) -> nowMs < expiresAt }
+                    ?: run {
+                        resolvedCache.remove(cacheKey)
+                        null
+                    }
+            }
+            if (cached != null) return cached.first
+        }
         val usableCached = if (credentials != null) freshUsableQuota() else null
         var info: Map<String, Any?>? = null
         var requiresReward = false
@@ -653,7 +688,7 @@ class XmlyClient(
         if (!url.contains(".xmcdn.com/")) {
             url = mediaUri(http.followRedirect(url))
         }
-        return ResolvedAudio(
+        val resolved = ResolvedAudio(
             url = url,
             requiresReward = requiresReward,
             track = track,
@@ -661,6 +696,10 @@ class XmlyClient(
             accountIdentity = identity,
             availableQualities = QUALITIES.filter { candidates.containsKey(it) },
         )
+        synchronized(resolvedCache) {
+            resolvedCache[cacheKey] = resolved to (clock().toEpochMilli() + PLAY_URL_CACHE_TTL_MS)
+        }
+        return resolved
     }
 
     private fun trackInfoMap(id: String, reward: Quota? = null): Map<String, Any?> {
@@ -984,6 +1023,7 @@ class XmlyClient(
         val QUALITIES = listOf("m4a_128", "m4a_64", "mp3_64", "mp3_32", "m4a_24")
         val CELLULAR_AUTO_QUALITIES = listOf("m4a_64", "mp3_64", "m4a_128", "mp3_32", "m4a_24")
         private const val QUOTA_CACHE_TTL_MS = 3 * 60 * 1000L
+        private const val PLAY_URL_CACHE_TTL_MS = 8 * 60 * 1000L
     }
 }
 
@@ -997,10 +1037,18 @@ data class AlbumSkipSegment(
     val hasRecommend: Boolean,
 ) {
     val effectiveHeadMs: Int
-        get() = if (hasRecommend && recommendHeadMs > 0) recommendHeadMs else headMs
+        get() = when {
+            hasRecommend && recommendHeadMs > 0 -> recommendHeadMs
+            recommendHeadMs > 0 -> recommendHeadMs
+            else -> headMs
+        }
 
     val effectiveTailMs: Int
-        get() = if (hasRecommend && recommendTailMs > 0) recommendTailMs else tailMs
+        get() = when {
+            hasRecommend && recommendTailMs > 0 -> recommendTailMs
+            recommendTailMs > 0 -> recommendTailMs
+            else -> tailMs
+        }
 
     val hasAnySkip: Boolean
         get() = effectiveHeadMs > 0 || effectiveTailMs > 0

@@ -734,6 +734,48 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Per-album playback overrides (nullable fields inherit the global setting). */
+    fun albumOverride(albumId: String): AlbumPlaybackOverride? {
+        if (albumId.isBlank()) return null
+        val node = store.state().optJSONObject("settings")
+            ?.optJSONObject("playback")
+            ?.optJSONObject("albumOverrides")
+            ?.optJSONObject(albumId)
+            ?: return null
+        return AlbumPlaybackOverride.fromJson(node).takeIf { !it.isEmpty }
+    }
+
+    fun allAlbumOverrides(): Map<String, AlbumPlaybackOverride> {
+        val map = store.state().optJSONObject("settings")
+            ?.optJSONObject("playback")
+            ?.optJSONObject("albumOverrides")
+            ?: return emptyMap()
+        val result = LinkedHashMap<String, AlbumPlaybackOverride>()
+        val keys = map.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val obj = map.optJSONObject(id) ?: continue
+            val parsed = AlbumPlaybackOverride.fromJson(obj)
+            if (!parsed.isEmpty) result[id] = parsed
+        }
+        return result
+    }
+
+    fun setAlbumOverride(albumId: String, override: AlbumPlaybackOverride?) {
+        if (albumId.isBlank()) return
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            val overrides = playback.optJSONObject("albumOverrides")
+                ?: org.json.JSONObject().also { playback.put("albumOverrides", it) }
+            if (override == null || override.isEmpty) {
+                overrides.remove(albumId)
+            } else {
+                overrides.put(albumId, override.toJson())
+            }
+        }
+    }
+
     /** Whether episode comments float across the player artwork as danmaku. */
     fun danmakuEnabled(): Boolean = store.state().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("danmaku", true) ?: true

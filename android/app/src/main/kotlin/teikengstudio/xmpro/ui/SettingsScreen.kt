@@ -2624,6 +2624,25 @@ private fun AboutPage(
             )
             InsetGroupDivider()
             SettingsRow(
+                title = "导出运行日志",
+                subtitle = "导出已脱敏的最近运行记录用于排查问题",
+                icon = Icons.Filled.SaveAlt,
+                onClick = {
+                    val text = teikengstudio.xmpro.data.AppLogger.export(version.ifEmpty { "unknown" })
+                    val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "XMPro 运行日志")
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    }
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(share, "导出运行日志"),
+                        )
+                    }
+                },
+            )
+            InsetGroupDivider()
+            SettingsRow(
                 title = "GitHub 仓库",
                 subtitle = "查看源码与提交记录",
                 icon = Icons.Filled.Code,
