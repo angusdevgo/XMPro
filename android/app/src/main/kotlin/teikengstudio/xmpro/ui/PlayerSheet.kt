@@ -571,6 +571,7 @@ fun PlayerSheet(
                         var showRemainingTime by remember { mutableStateOf(false) }
                         CapsuleMediaSlider(
                             value = progress,
+                            isPlaying = state.isPlaying,
                             enabled = total > 0,
                             tooltipText = if (dragging && total > 0) {
                                 formatPlayerTime(shown, hasTotal = true)
@@ -1575,14 +1576,17 @@ private fun androidx.compose.foundation.layout.RowScope.PlayerQuickActionPill(
 }
 
 /**
- * Thick Material 3 capsule media scrubber.
- * - Full-pill 10dp tonal track filled directly by the primary progress bar (no thin wire,
- *   vertical stick thumb, track gaps, or end stop dot).
- * - Expands smoothly to 15dp on press/drag with haptic feedback and a floating MD3 time pill.
+ * Thick Material 3 capsule media scrubber with a flowing wave while playing.
+ * - Resting / paused / dragging: full-pill 10dp -> 15dp tonal capsule filled directly by the
+ *   primary progress bar (no thin wire, vertical stick thumb, track gaps, or end stop dot).
+ * - Playing (not dragging): the active progress bar morphs into a thick (~8.2dp) rounded
+ *   flowing sine wave that seamlessly meets the 10dp tonal remaining track; animation stops
+ *   completely when paused or dragging to keep idle power draw at zero.
  */
 @Composable
 private fun CapsuleMediaSlider(
     value: Float,
+    isPlaying: Boolean,
     enabled: Boolean,
     tooltipText: String?,
     onValueChange: (Float) -> Unit,
@@ -1609,13 +1613,35 @@ private fun CapsuleMediaSlider(
         animationSpec = XmMotion.morph(),
         label = "capsuleTrackColor",
     )
+    val waveActive = isPlaying && !isDragging && enabled
+    val waveAmpFactor by animateFloatAsState(
+        targetValue = if (waveActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "capsuleWaveAmp",
+    )
+    val wavePhase = if (waveActive || waveAmpFactor > 0.01f) {
+        val transition = rememberInfiniteTransition(label = "capsuleWaveTransition")
+        val phase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "capsuleWavePhase",
+        )
+        phase
+    } else {
+        0f
+    }
+    val wavePath = remember { Path() }
     val activeColor = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.24f)
     val handleTint = scheme.onPrimary.copy(alpha = if (isDragging) 0.72f else 0.42f)
     val clampedValue = value.coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(36.dp)
             .onSizeChanged { trackWidthPx = it.width.toFloat() }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -1640,40 +1666,110 @@ private fun CapsuleMediaSlider(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight)
-                .clip(CircleShape),
+                .height(26.dp),
         ) {
-            val radius = size.height / 2f
+            val centerY = size.height / 2f
+            val barH = barHeight.toPx().coerceAtMost(size.height)
+            val radius = barH / 2f
             val corner = CornerRadius(radius, radius)
+            val topY = centerY - radius
 
-            // Full-width tonal pill background.
-            drawRoundRect(
-                color = trackColor,
-                size = size,
-                cornerRadius = corner,
-            )
-
-            // Filled primary progress capsule.
             val fillWidth = (size.width * clampedValue).coerceIn(0f, size.width)
-            if (fillWidth > 0.5f) {
-                val drawnWidth = fillWidth.coerceAtLeast(size.height.coerceAtMost(size.width))
+            val drawnWidth = if (fillWidth > 0.5f) {
+                fillWidth.coerceAtLeast(barH.coerceAtMost(size.width))
+            } else {
+                0f
+            }
+
+            // Remaining tonal capsule track: full width when flat, retracts smoothly behind the wave.
+            val inactiveStartX = if (drawnWidth > barH * 1.4f) {
+                ((drawnWidth - radius).coerceAtLeast(0f)) * waveAmpFactor
+            } else {
+                0f
+            }
+            val inactiveWidth = (size.width - inactiveStartX).coerceAtLeast(0f)
+            if (inactiveWidth > 0.5f) {
                 drawRoundRect(
-                    color = activeColor,
-                    size = Size(drawnWidth, size.height),
+                    color = trackColor,
+                    topLeft = Offset(inactiveStartX, topY),
+                    size = Size(inactiveWidth, barH),
                     cornerRadius = corner,
                 )
+            }
 
-                // Subtle inset pill grip near the leading edge when progress is wide enough.
-                if (drawnWidth > size.height * 1.4f) {
-                    val gripW = (2.5.dp.toPx()).coerceAtMost(size.height * 0.25f)
-                    val gripH = size.height * 0.46f
-                    val gripX = (drawnWidth - radius * 0.72f - gripW / 2f).coerceAtLeast(radius * 0.5f)
-                    drawRoundRect(
-                        color = handleTint,
-                        topLeft = Offset(gripX, (size.height - gripH) / 2f),
-                        size = Size(gripW, gripH),
-                        cornerRadius = CornerRadius(gripW / 2f, gripW / 2f),
+            // Active progress: thick flowing wave while playing, plump solid capsule otherwise.
+            if (drawnWidth > 0.5f) {
+                if (waveAmpFactor > 0.01f && drawnWidth > barH * 1.4f) {
+                    val strokeW = barH * (1f - 0.18f * waveAmpFactor)
+                    val halfStroke = strokeW / 2f
+                    val startX = halfStroke
+                    val endX = (drawnWidth - radius).coerceAtLeast(startX)
+                    val span = (endX - startX).coerceAtLeast(0f)
+                    val wavelength = 26.dp.toPx()
+                    val step = 2.dp.toPx()
+                    val maxAmp = 3.5.dp.toPx() * waveAmpFactor
+                    val edgeFade = 12.dp.toPx().coerceAtMost(span * 0.35f)
+
+                    wavePath.reset()
+                    if (span > 1f) {
+                        var x = startX
+                        var first = true
+                        while (x <= endX) {
+                            val distLeft = x - startX
+                            val distRight = endX - x
+                            val edgeT = if (edgeFade > 0.5f) {
+                                (minOf(distLeft, distRight) / edgeFade).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            val envelope = edgeT * edgeT * (3f - 2f * edgeT)
+                            val y = centerY + sin(((x - startX) / wavelength) * (2.0 * PI).toFloat() - wavePhase) *
+                                maxAmp * envelope
+                            if (first) {
+                                wavePath.moveTo(x, y)
+                                first = false
+                            } else {
+                                wavePath.lineTo(x, y)
+                            }
+                            if (x == endX) break
+                            x = (x + step).coerceAtMost(endX)
+                        }
+                        drawPath(
+                            path = wavePath,
+                            color = activeColor,
+                            style = Stroke(
+                                width = strokeW,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
+                    // Smooth rounded leading cap seamlessly joining the remaining 10dp capsule track.
+                    drawCircle(
+                        color = activeColor,
+                        radius = radius,
+                        center = Offset(drawnWidth - radius, centerY),
                     )
+                } else {
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(0f, topY),
+                        size = Size(drawnWidth, barH),
+                        cornerRadius = corner,
+                    )
+
+                    // Subtle inset pill grip near the leading edge when progress is wide enough.
+                    if (drawnWidth > barH * 1.4f) {
+                        val gripW = (2.5.dp.toPx()).coerceAtMost(barH * 0.25f)
+                        val gripH = barH * 0.46f
+                        val gripX = (drawnWidth - radius * 0.72f - gripW / 2f).coerceAtLeast(radius * 0.5f)
+                        drawRoundRect(
+                            color = handleTint,
+                            topLeft = Offset(gripX, centerY - gripH / 2f),
+                            size = Size(gripW, gripH),
+                            cornerRadius = CornerRadius(gripW / 2f, gripW / 2f),
+                        )
+                    }
                 }
             }
         }
