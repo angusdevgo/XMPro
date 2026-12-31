@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -133,7 +134,7 @@ fun AlbumScreen(
             coverUrl = heroCover,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp),
+                .height(330.dp),
             topAlpha = 0.68f,
             midAlpha = 0.92f,
         )
@@ -142,6 +143,7 @@ fun AlbumScreen(
                 Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = topBarTitleAlpha * 0.92f))
+                    .statusBarsPadding()
                     .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

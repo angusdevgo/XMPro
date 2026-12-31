@@ -437,8 +437,7 @@ fun ShellScreen(
                                     Modifier
                                         .fillMaxSize()
                                         .shadow(14.dp)
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .then(topInset),
+                                        .background(MaterialTheme.colorScheme.surface),
                                 ) {
                                     AlbumScreen(
                                         state = state,
