@@ -110,15 +110,14 @@ fun InlineManuscriptPanel(
         }
     }
 
-    // Keep the active sentence centered/visible in real time as playback advances.
+    // Keep the active paragraph pinned cleanly at the top so long audiobook paragraphs are never clipped.
     LaunchedEffect(manuscript?.trackId, activeIndex, autoFollow) {
         if (!autoFollow || activeIndex < 0 || manuscript?.isTimed != true) return@LaunchedEffect
-        val target = (activeIndex - 1).coerceAtLeast(0)
         if (!initialSnapped) {
             initialSnapped = true
-            runCatching { listState.scrollToItem(target) }
+            runCatching { listState.scrollToItem(activeIndex, scrollOffset = 0) }
         } else {
-            runCatching { listState.animateScrollToItem(target) }
+            runCatching { listState.animateScrollToItem(activeIndex, scrollOffset = 0) }
         }
     }
 
@@ -171,7 +170,7 @@ fun InlineManuscriptPanel(
                         autoFollow = true
                         scope.launch {
                             runCatching {
-                                listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+                                listState.animateScrollToItem(activeIndex, scrollOffset = 0)
                             }
                         }
                     },
@@ -282,7 +281,7 @@ fun InlineManuscriptPanel(
             else -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
