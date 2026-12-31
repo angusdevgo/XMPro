@@ -170,10 +170,6 @@ fun AllAlbumsScreen(
             modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
         )
 
-        if (state.browserLoading) {
-            XmLoadingBanner()
-        }
-
         state.browserError?.let { err ->
             Surface(
                 color = scheme.errorContainer,

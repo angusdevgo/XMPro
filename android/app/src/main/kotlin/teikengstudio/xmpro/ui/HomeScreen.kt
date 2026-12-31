@@ -375,9 +375,6 @@ private fun DiscoverFeaturedTab(
                 }
             }
         }
-        if (state.homeLoading) {
-            XmLoadingBanner()
-        }
         state.homeError?.let { err ->
             Surface(
                 color = scheme.errorContainer,
@@ -761,9 +758,6 @@ private fun DiscoverRankingTab(
                 compact = true,
                 modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
             )
-        }
-        if (state.clusterRankLoading) {
-            XmLoadingBanner()
         }
         state.clusterRankError?.let { err ->
             Surface(
