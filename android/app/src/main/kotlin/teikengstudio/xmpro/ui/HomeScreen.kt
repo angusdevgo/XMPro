@@ -114,6 +114,7 @@ fun HomeScreen(
     onRefreshRank: () -> Unit = {},
     onPrefetchSubcategoryCovers: (HomeCategory) -> Unit = {},
     onOpenAlbumBrowser: (AlbumBrowserSpec) -> Unit = {},
+    onLoadMoreCategory: () -> Unit = {},
     onBarsHidden: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -270,6 +271,7 @@ fun HomeScreen(
                         onOpenAllAlbums = {
                             onOpenAlbumBrowser(AlbumBrowserSpec(title = "全部专辑", initialCategoryId = 0))
                         },
+                        onLoadMoreCategory = onLoadMoreCategory,
                         onBarsHidden = onBarsHidden,
                     )
 
@@ -323,6 +325,7 @@ private fun DiscoverFeaturedTab(
     onOpenAlbum: (String) -> Unit,
     onOpenRankingTab: () -> Unit,
     onOpenAllAlbums: () -> Unit,
+    onLoadMoreCategory: () -> Unit,
     onBarsHidden: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -408,8 +411,34 @@ private fun DiscoverFeaturedTab(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
             ) {
+                val hasServerRanking = state.sections.any { it.isRanking }
+                val isFirstChannel = state.channels.firstOrNull()?.pageId == state.channelId || state.channelId == 2
+                if (!hasServerRanking && isFirstChannel && state.clusterRankAlbums.isNotEmpty()) {
+                    item(key = "fallback-rank-hdr") {
+                        SectionHeaderRow(
+                            title = "排行榜 · 全站热播榜",
+                            actionLabel = "完整榜单",
+                            onAction = onOpenRankingTab,
+                        )
+                    }
+                    val topFive = state.clusterRankAlbums.take(5)
+                    itemsIndexed(
+                        topFive,
+                        key = { idx, album -> "fallback-rank-$idx-${album.id}" },
+                    ) { index, album ->
+                        FeaturedRankingCardRow(
+                            rank = index + 1,
+                            album = album,
+                            onClick = { onOpenAlbum(album.id) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                val shownIds = mutableSetOf<String>()
                 if (state.sections.isNotEmpty()) {
                     state.sections.forEachIndexed { secIndex, section ->
+                        section.albums.forEach { shownIds.add(it.id) }
                         if (section.isRanking) {
                             item(key = "sec-hdr-$secIndex-${section.title}") {
                                 SectionHeaderRow(
@@ -451,18 +480,21 @@ private fun DiscoverFeaturedTab(
                             }
                         }
                     }
-                } else if (state.categoryAlbums.isNotEmpty()) {
-                    item(key = "fallback-hdr") {
+                }
+
+                val extraAlbums = state.categoryAlbums.filter { it.id !in shownIds }
+                if (extraAlbums.isNotEmpty()) {
+                    item(key = "more-featured-hdr") {
                         SectionHeaderRow(
-                            title = "精彩推荐",
+                            title = if (state.sections.isEmpty()) "精彩推荐" else "更多推荐",
                             actionLabel = "全部专辑",
                             onAction = onOpenAllAlbums,
                         )
                     }
-                    val pairs = state.categoryAlbums.chunked(2)
+                    val pairs = extraAlbums.chunked(2)
                     itemsIndexed(
                         pairs,
-                        key = { rowIdx, pair -> "fallback-grid-$rowIdx-${pair.first().id}" },
+                        key = { rowIdx, pair -> "extra-grid-$rowIdx-${pair.first().id}" },
                     ) { _, pair ->
                         TwoColumnAlbumRow(
                             albums = pair,
@@ -470,6 +502,32 @@ private fun DiscoverFeaturedTab(
                             onOpenAlbum = onOpenAlbum,
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
+                    }
+                    if (state.categoryHasMore) {
+                        item(key = "extra-more") {
+                            LaunchedEffect(
+                                state.categoryPage,
+                                state.selectedCategoryId,
+                                state.selectedSubcategory,
+                                state.categorySort,
+                            ) { onLoadMoreCategory() }
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.categoryLoadingMore) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text(
+                                        "上滑加载更多",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1127,7 +1185,6 @@ private fun TwoColumnAlbumCard(
     Column(
         modifier = modifier
             .expressivePress(interaction, pressedScale = 0.97f)
-            .clip(RoundedCornerShape(14.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Box(
@@ -1300,6 +1357,11 @@ fun ScrollHideEffect(
         }.collect { (index, offset) ->
             val position = index * 100_000 + offset
             when {
+                index == 0 && offset <= 24 -> {
+                    anchor = 0
+                    onBarsHidden(false)
+                }
+
                 position > anchor + 120 -> {
                     anchor = position
                     onBarsHidden(true)

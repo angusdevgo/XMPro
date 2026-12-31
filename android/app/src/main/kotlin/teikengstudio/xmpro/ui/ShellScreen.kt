@@ -253,6 +253,7 @@ fun ShellScreen(
                                                     onRefreshRank = viewModel::refreshCurrentRank,
                                                     onPrefetchSubcategoryCovers = viewModel::prefetchSubcategoryCovers,
                                                     onOpenAlbumBrowser = viewModel::openAlbumBrowser,
+                                                    onLoadMoreCategory = viewModel::loadMoreCategoryAlbums,
                                                     onBarsHidden = { barsHidden = it },
                                                 )
                                             }
