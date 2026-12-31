@@ -110,26 +110,11 @@ fun Modifier.expressivePress(
 }
 
 /**
- * Shared element modifier for album covers when both [SharedTransitionScope] and
- * [AnimatedVisibilityScope] are present in composition; degrades gracefully to a no-op.
+ * No-op placeholder kept for call-site compatibility.
+ * Secondary screens in XMPro render as parallax overlays above kept-alive root screens,
+ * where Compose `SharedTransitionLayout` would keep both ends matched in the overlay layer.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
-fun Modifier.sharedAlbumCover(albumId: String): Modifier = composed {
-    if (albumId.isEmpty()) return@composed this
-    val shared = LocalSharedTransitionScope.current
-    val animated = LocalAnimatedVisibilityScope.current
-    if (shared != null && animated != null) {
-        with(shared) {
-            sharedElement(
-                state = rememberSharedContentState(key = "album-cover-$albumId"),
-                animatedVisibilityScope = animated,
-                boundsTransform = { _, _ -> XmMotion.defaultSpatial() },
-            )
-        }
-    } else {
-        this
-    }
-}
+fun Modifier.sharedAlbumCover(albumId: String): Modifier = this
 
 /**
  * Clean underline tab bar with a short rounded pine-mint indicator bar.

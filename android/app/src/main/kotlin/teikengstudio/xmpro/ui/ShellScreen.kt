@@ -191,9 +191,8 @@ fun ShellScreen(
         val progress = playerProgress.value.coerceIn(0f, 1f)
 
         ThemedContent {
-            SharedTransitionLayout(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                    val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            Box(Modifier.fillMaxSize()) {
+                val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
 
                     // Underlying app shell with depth scale + corner morph while PlayerSheet opens/drags.
                     Box(
@@ -632,7 +631,6 @@ fun ShellScreen(
                             onDismiss = viewModel::dismissUpdatePrompt,
                         )
                     }
-                }
             }
         }
     }
