@@ -1,15 +1,23 @@
 package teikengstudio.xmpro.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -53,7 +62,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -80,13 +88,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 import teikengstudio.xmpro.model.Track
@@ -201,23 +214,32 @@ fun PlayerSheet(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                val viewportHeight = maxHeight
-                val coverSize = minOf(maxHeight - 420.dp, maxWidth - 72.dp).coerceIn(176.dp, 296.dp)
+                val coverSize = minOf(maxHeight - 404.dp, maxWidth - 68.dp).coerceIn(168.dp, 296.dp)
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .heightIn(min = viewportHeight)
                         .padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // 1. Clean native top bar: dismiss, quiet album label, download.
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    // 1. Subtle pull-down indicator + clean top bar.
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier.size(40.dp),
@@ -276,13 +298,14 @@ fun PlayerSheet(
                                 modifier = Modifier.size(22.dp),
                             )
                         }
+                        }
                     }
 
-                    // 2. Hero artwork: responsive size, 20dp corners, restrained elevation.
+                    // 2. Hero artwork: swipe horizontally to switch episodes, 250ms crossfade.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         PlayerArtwork(
@@ -296,6 +319,8 @@ fun PlayerSheet(
                                 emptyList()
                             },
                             danmakuEnabled = state.danmakuEnabled,
+                            onNext = onNext,
+                            onPrevious = onPrevious,
                         )
                     }
 
@@ -306,58 +331,66 @@ fun PlayerSheet(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(
+                            AnimatedContent(
+                                targetState = track?.title ?: "尚未选择声音",
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 8.dp),
-                            ) {
-                                Text(
-                                    track?.title ?: "尚未选择声音",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Start,
-                                )
-                                val subtitle = listOfNotNull(
-                                    track?.album?.takeIf { it.isNotEmpty() },
-                                    track?.artist?.takeIf { it.isNotEmpty() },
-                                ).joinToString(" · ")
-                                if (subtitle.isNotEmpty()) {
-                                    val albumKey = track?.albumKey?.takeIf { it.isNotEmpty() }
-                                    Row(
-                                        modifier = Modifier
-                                            .padding(top = 4.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .then(
-                                                if (albumKey != null) {
-                                                    Modifier.clickable { onOpenAlbum(albumKey) }
+                                transitionSpec = {
+                                    (slideInHorizontally(XmMotion.contentSwap()) { it / 8 } + fadeIn(XmMotion.overlayIn())) togetherWith
+                                        (slideOutHorizontally(XmMotion.overlayOut()) { -it / 8 } + fadeOut(XmMotion.overlayOut()))
+                                },
+                                label = "playerTitleSwap",
+                            ) { displayTitle ->
+                                Column {
+                                    Text(
+                                        displayTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Start,
+                                    )
+                                    val subtitle = listOfNotNull(
+                                        track?.album?.takeIf { it.isNotEmpty() },
+                                        track?.artist?.takeIf { it.isNotEmpty() },
+                                    ).joinToString(" · ")
+                                    if (subtitle.isNotEmpty()) {
+                                        val albumKey = track?.albumKey?.takeIf { it.isNotEmpty() }
+                                        Row(
+                                            modifier = Modifier
+                                                .padding(top = 4.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .then(
+                                                    if (albumKey != null) {
+                                                        Modifier.clickable { onOpenAlbum(albumKey) }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                subtitle,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (albumKey != null) {
+                                                    MaterialTheme.colorScheme.primary
                                                 } else {
-                                                    Modifier
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            subtitle,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (albumKey != null) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (albumKey != null) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                contentDescription = "查看专辑",
-                                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                                modifier = Modifier.size(18.dp),
-                                            )
+                                            if (albumKey != null) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                    contentDescription = "查看专辑",
+                                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -556,10 +589,19 @@ fun PlayerSheet(
                                     modifier = Modifier.size(28.dp),
                                 )
                             }
+                            val playInteraction = remember { MutableInteractionSource() }
+                            val playCorner by animateDpAsState(
+                                targetValue = if (state.isPlaying) 18.dp else 31.dp,
+                                animationSpec = XmMotion.morph(),
+                                label = "playButtonCorner",
+                            )
                             FilledIconButton(
                                 onClick = onToggle,
-                                modifier = Modifier.size(62.dp),
-                                shape = CircleShape,
+                                interactionSource = playInteraction,
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .expressivePress(playInteraction, pressedScale = 0.91f),
+                                shape = RoundedCornerShape(playCorner),
                             ) {
                                 Icon(
                                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -776,12 +818,7 @@ fun PlayerSheet(
                             )
                         }
                         if (active) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription = "正在播放",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            NowPlayingWave(isPlaying = state.isPlaying)
                         }
                     }
                     if (!active && index < state.queue.lastIndex) {
@@ -872,103 +909,133 @@ fun PlayerSheet(
         val remaining = state.sleepAtMillis?.let { deadline ->
             ((deadline - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
         }
-        AlertDialog(
-            onDismissRequest = { timerOpen = false },
-            title = { Text("定时关闭") },
-            text = {
-                Column {
-                    Text(
-                        when {
-                            state.sleepAtTrackEnd -> "当前会在一集播完后停止播放。"
-                            remaining != null -> "还有约 $remaining 分钟停止播放。"
-                            else -> "到达时间后停止播放。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    listOf(
-                        15 to "15 分钟",
-                        30 to "30 分钟",
-                        45 to "45 分钟",
-                        60 to "60 分钟",
-                    ).forEach { (minutes, label) ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onSleepTimer(minutes)
-                                    timerOpen = false
-                                }
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium)
-                        }
+        AppBottomSheet(onDismissRequest = { timerOpen = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .animateContentSize(XmMotion.contentSize),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "定时关闭",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            when {
+                                state.sleepAtTrackEnd -> "当前会在本集播完后停止播放"
+                                remaining != null -> "还有约 $remaining 分钟停止播放"
+                                else -> "到达设定时间后自动停止播放"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onSleepAtTrackEnd()
+                    if (state.sleepAtMillis != null || state.sleepAtTrackEnd) {
+                        TextButton(
+                            onClick = {
+                                onSleepTimer(null)
                                 timerOpen = false
-                            }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("本集播完后", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { timerCustom = !timerCustom }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("自定义分钟…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (timerCustom) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = timerCustomText,
-                                onValueChange = { input ->
-                                    timerCustomText = input.filter(Char::isDigit).take(4)
-                                },
-                                singleLine = true,
-                                placeholder = { Text("分钟") },
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = {
-                                    val minutes = timerCustomText.toIntOrNull() ?: 0
-                                    if (minutes > 0) {
-                                        onSleepTimer(minutes)
-                                        timerCustomText = ""
-                                        timerOpen = false
-                                    }
-                                },
-                                enabled = (timerCustomText.toIntOrNull() ?: 0) > 0,
-                            ) { Text("确定") }
-                        }
+                            },
+                        ) { Text("关闭定时") }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onSleepTimer(null)
-                    timerOpen = false
-                }) { Text("关闭定时") }
-            },
-            dismissButton = {
-                TextButton(onClick = { timerOpen = false }) { Text("取消") }
-            },
-        )
+                Spacer(Modifier.height(8.dp))
+                listOf(
+                    15 to "15 分钟",
+                    30 to "30 分钟",
+                    45 to "45 分钟",
+                    60 to "60 分钟",
+                ).forEach { (minutes, label) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onSleepTimer(minutes)
+                                timerOpen = false
+                            }
+                            .padding(vertical = 12.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onSleepAtTrackEnd()
+                            timerOpen = false
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "本集播完后",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state.sleepAtTrackEnd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (state.sleepAtTrackEnd) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.sleepAtTrackEnd) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { timerCustom = !timerCustom }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("自定义分钟…", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (timerCustom) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = timerCustomText,
+                            onValueChange = { input ->
+                                timerCustomText = input.filter(Char::isDigit).take(4)
+                            },
+                            singleLine = true,
+                            placeholder = { Text("输入分钟数") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                val minutes = timerCustomText.toIntOrNull() ?: 0
+                                if (minutes > 0) {
+                                    onSleepTimer(minutes)
+                                    timerCustomText = ""
+                                    timerOpen = false
+                                }
+                            },
+                            enabled = (timerCustomText.toIntOrNull() ?: 0) > 0,
+                        ) { Text("确定") }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 }
 
@@ -980,27 +1047,35 @@ private fun PlayerArtwork(
     trackKey: String = "",
     danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
     danmakuEnabled: Boolean = false,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val visualDrag by animateFloatAsState(
+        targetValue = dragX.coerceIn(-72f, 72f),
+        animationSpec = XmMotion.defaultSpatial(),
+        label = "artworkSwipeX",
+    )
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.93f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow,
-        ),
+        animationSpec = XmMotion.slowSpatial(),
         label = "artworkScale",
     )
     val elevation by animateDpAsState(
         targetValue = if (isPlaying) 10.dp else 4.dp,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = XmMotion.morph(),
         label = "artworkElevation",
     )
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .size(size)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                translationX = visualDrag * 0.45f
             }
             .shadow(elevation = elevation, shape = shape, clip = false)
             .clip(shape)
@@ -1009,29 +1084,57 @@ private fun PlayerArtwork(
                 width = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
                 shape = shape,
-            ),
+            )
+            .pointerInput(trackKey) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragX <= -72f -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            }
+                            dragX >= 72f -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrevious()
+                            }
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragX += dragAmount },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
-        if (coverUrl != null) {
-            AsyncImage(
-                model = coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
+        Crossfade(
+            targetState = coverUrl,
+            animationSpec = XmMotion.contentSwap(),
+            label = "stageArtwork",
+        ) { url ->
+            if (url != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(160)
+                        .build(),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(size * 0.32f),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(size * 0.32f),
+                    )
+                }
             }
         }
         CoverDanmakuOverlay(
@@ -1322,7 +1425,7 @@ private fun TrimSlider(
     }
 }
 
-/** Equal-weight slot inside the bottom player toolbar with subtle tonal highlight when active. */
+/** Equal-weight slot inside the bottom player toolbar with 210ms shape & color morph. */
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.PlayerDockSlot(
     label: String,
@@ -1331,18 +1434,34 @@ private fun androidx.compose.foundation.layout.RowScope.PlayerDockSlot(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val corner by animateDpAsState(
+        targetValue = if (active) 20.dp else 12.dp,
+        animationSpec = XmMotion.morph(),
+        label = "dockSlotCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (active) scheme.primaryContainer else Color.Transparent,
+        animationSpec = XmMotion.morph(),
+        label = "dockSlotBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = XmMotion.morph(),
+        label = "dockSlotFg",
+    )
     Row(
         modifier = Modifier
             .weight(1f)
             .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) scheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
+            .expressivePress(interaction, pressedScale = 0.94f)
+            .clip(RoundedCornerShape(corner))
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val fg = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant
         if (icon != null) {
             Icon(
                 imageVector = icon,

@@ -42,7 +42,7 @@ import coil.compose.AsyncImage
  */
 @Composable
 internal fun Modifier.dockSurface(
-    radius: Dp = 24.dp,
+    radius: Dp = 26.dp,
     elevation: Dp? = null,
 ): Modifier {
     val scheme = MaterialTheme.colorScheme
@@ -58,12 +58,12 @@ internal fun Modifier.dockSurface(
     } else {
         scheme.outlineVariant.copy(alpha = 0.65f)
     }
-    val elev = elevation ?: if (isDark) 6.dp else 4.dp
+    val elev = elevation ?: if (isDark) 8.dp else 6.dp
     return shadow(
         elevation = elev,
         shape = shape,
-        ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.08f),
-        spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.12f),
+        ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.08f),
+        spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.12f),
     )
         .clip(shape)
         .background(fill)

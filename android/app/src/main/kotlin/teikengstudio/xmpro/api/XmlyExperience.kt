@@ -139,8 +139,8 @@ class XmlyExperience(private val client: XmlyClient) {
     }
 
     /**
-     * Paginated category album discovery feed (`sort`: 1 = 热门 / 最多播放, 2 = 最近更新).
-     * Works without sign-in and yields thousands of albums per category.
+     * Paginated category album discovery feed (`sort`: 1 = 综合, 2 = 最近更新, 3 = 最多播放).
+     * `categoryId == 0` queries the full site ("全部"). Works without sign-in.
      */
     fun categoryAlbums(
         categoryId: Int,
@@ -149,7 +149,7 @@ class XmlyExperience(private val client: XmlyClient) {
         page: Int = 1,
         pageSize: Int = 20,
     ): CategoryAlbumPage {
-        if (categoryId <= 0) throw XmlyException("invalid_category", "分类无效", definitive = true)
+        if (categoryId < 0) throw XmlyException("invalid_category", "分类无效", definitive = true)
         paging(page, pageSize)
         val query = linkedMapOf(
             "pageNum" to page.toString(),
@@ -198,7 +198,12 @@ class XmlyExperience(private val client: XmlyClient) {
                 total = trackCount,
                 raw = publicRaw(plain),
             )
+            val score = text(row.opt("albumScore"))
+                .ifEmpty { text(row.opt("score")) }
+                .toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 && it <= 10.0 }
             stats[id] = HomeAlbumStats(
+                score = score,
                 playCount = long(row.opt("albumPlayCount")),
                 finished = row.opt("isFinished") == true || integer(row.opt("isFinished")) == 2,
             )
@@ -209,6 +214,123 @@ class XmlyExperience(private val client: XmlyClient) {
             stats = stats,
             total = total,
             hasMore = hasMore,
+        )
+    }
+
+    /** Two-tier public ranking clusters (热播 / 新品 / 畅销 / 口碑 × 全站 / 有声书 / 相声评书 / 儿童…). */
+    fun rankClusters(): List<teikengstudio.xmpro.model.RankClusterTab> {
+        val payload = client.request(
+            "GET",
+            M_ORIGIN,
+            "/m-revision/page/rank/queryRankClusterDetail",
+            account = false,
+        )
+        val result = mutableListOf<teikengstudio.xmpro.model.RankClusterTab>()
+        val seenClusters = mutableSetOf<String>()
+        for (rawCluster in rows(payload.opt("data"))) {
+            val code = text(rawCluster.opt("clusterCode")).trim()
+            val name = text(rawCluster.opt("clusterName")).trim()
+            if (code.isEmpty() || name.isEmpty() || code == "anchorInfluence" || !seenClusters.add(code)) {
+                continue
+            }
+            val categories = mutableListOf<teikengstudio.xmpro.model.RankCategoryTab>()
+            val seenCats = mutableSetOf<String>()
+            for (rawCat in rows(rawCluster.opt("categoryInfos"))) {
+                val catCode = text(rawCat.opt("categoryCode")).trim()
+                val rawTitle = text(rawCat.opt("title")).trim()
+                if (catCode.isEmpty() || rawTitle.isEmpty() || !seenCats.add(catCode)) continue
+                val displayTitle = if (catCode == "all" && rawTitle == "热门") "全站" else rawTitle
+                categories += teikengstudio.xmpro.model.RankCategoryTab(
+                    categoryCode = catCode,
+                    title = displayTitle,
+                    rankId = integer(rawCat.opt("rankId")) ?: 0,
+                )
+            }
+            if (categories.isNotEmpty()) {
+                val shortTitle = name.removeSuffix("榜").ifEmpty { name }
+                result += teikengstudio.xmpro.model.RankClusterTab(
+                    clusterCode = code,
+                    title = name,
+                    shortTitle = shortTitle,
+                    categories = categories,
+                )
+            }
+        }
+        return result
+    }
+
+    /** Albums inside a specific (clusterCode, categoryCode) public ranking chart. */
+    fun clusterRankAlbums(clusterCode: String, categoryCode: String): CategoryAlbumPage {
+        val payload = client.request(
+            "GET",
+            M_ORIGIN,
+            "/m-revision/page/rank/queryRank",
+            query = mapOf(
+                "clusterCode" to clusterCode,
+                "categoryCode" to categoryCode,
+            ),
+            account = false,
+        )
+        val data = payload.optJSONObject("data") ?: throw invalid
+        val albums = mutableListOf<Album>()
+        val stats = linkedMapOf<String, HomeAlbumStats>()
+        val seen = mutableSetOf<String>()
+        for (row in rows(data.opt("rankModuleInfoList"))) {
+            val info = row.optJSONObject("albumInfo") ?: continue
+            val albumId = text(info.opt("id")).ifEmpty { text(row.opt("id")) }
+            if (albumId.isEmpty()) continue
+            val id = runCatching { xmlyIdentifier(albumId) }.getOrNull() ?: continue
+            if (!seen.add(id)) continue
+            val title = text(info.opt("title")).trim()
+            if (title.isEmpty()) continue
+            val anchor = row.optJSONObject("anchorInfo")
+            val artist = text(anchor?.opt("anchorName"))
+                .ifEmpty { text(anchor?.opt("nickname")) }
+                .ifEmpty { text(info.opt("customTitle")) }
+                .trim()
+            val intro = text(info.opt("shortIntro"))
+                .ifEmpty { text(info.opt("recommendReason")) }
+                .trim()
+            val rawCover = text(info.opt("cover")).trim()
+            val cover = when {
+                rawCover.isEmpty() -> null
+                rawCover.startsWith("http://") || rawCover.startsWith("https://") || rawCover.startsWith("//") ->
+                    cdnUrl(rawCover)
+                else -> "https://imagev2.xmcdn.com/${rawCover.trimStart('/')}"
+            }
+            val stat = row.optJSONObject("statCountInfo")
+            val trackCount = integer(stat?.opt("trackCount")) ?: 0
+            val playCount = long(stat?.opt("playCount"))
+            val score = text(row.optJSONObject("commentInfo")?.opt("albumScore"))
+                .ifEmpty { text(info.opt("albumScore")) }
+                .toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 && it <= 10.0 }
+            val plain = mapOf(
+                "albumTitle" to title,
+                "albumIntro" to intro,
+                "nickname" to artist,
+                "cover_url" to cover,
+            ).toPlainMap()
+            albums += Album(
+                rawId = id,
+                title = title,
+                artist = artist,
+                intro = intro,
+                coverUrl = cover,
+                total = trackCount,
+                raw = publicRaw(plain),
+            )
+            stats[id] = HomeAlbumStats(
+                score = score,
+                playCount = playCount,
+                finished = integer(info.opt("albumFinishTag")) == 2,
+            )
+        }
+        return CategoryAlbumPage(
+            albums = albums,
+            stats = stats,
+            total = albums.size,
+            hasMore = false,
         )
     }
 
@@ -956,6 +1078,10 @@ class XmlyExperience(private val client: XmlyClient) {
         if (value == null || value === JSONObject.NULL) "" else value.toString()
 
     private fun stamp(): Long = System.currentTimeMillis()
+
+    companion object {
+        private const val M_ORIGIN = "https://m.ximalaya.com"
+    }
 }
 
 private fun Map<String, Any?>.toPlainMap(): Map<String, Any?> =

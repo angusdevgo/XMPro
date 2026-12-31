@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PeopleOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -93,6 +94,7 @@ fun ListeningScreen(
     onRemoveBookmark: (String) -> Unit,
     onDeleteHistory: (List<HistoryRecord>) -> Unit = {},
     onTabOrder: (List<String>) -> Unit = {},
+    onOpenFollowing: () -> Unit = {},
     barsVisible: Boolean = true,
     onBarsHidden: (Boolean) -> Unit = {},
     onRefreshHistory: () -> Unit = {},
@@ -103,60 +105,90 @@ fun ListeningScreen(
     var query by remember { mutableStateOf("") }
     var editingOrder by remember { mutableStateOf(false) }
     val filtered = { text: String -> query.isBlank() || text.lowercase().contains(query.lowercase()) }
+    val scheme = MaterialTheme.colorScheme
 
     // The history page moves with the user's order, so it is looked up by key.
     LaunchedEffect(pagerState.currentPage, tabs) {
         if (tabs.getOrNull(pagerState.currentPage) == ListeningTabs.HISTORY) onRefreshHistory()
     }
 
-    Column(Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = barsVisible || query.isNotEmpty(),
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(scheme.background),
+    ) {
+        // Unified editorial header matching "发现好声音": title + "关注的主播" shortcut.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CapsuleSearchField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "筛选更新、订阅、历史与收藏",
-                    onClear = { query = "" },
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.size(38.dp),
+            Text(
+                text = "我的收听",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            if (state.signedIn) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenFollowing)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = "刷新",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        Icons.Filled.PeopleOutline,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "关注的主播",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
                     )
                 }
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(tabs.size) { index ->
-                    PillChip(
-                        selected = pagerState.currentPage == index,
-                        label = ListeningTabs.label(tabs[index]),
-                        onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                        onLongClick = { editingOrder = true },
-                    )
-                }
-            }
             }
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CapsuleSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索收听内容",
+                onClear = { query = "" },
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = "刷新",
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        UnderlineTabBar(
+            tabs = remember(tabs) { tabs.map { ListeningTabs.label(it) } },
+            selectedIndex = pagerState.currentPage,
+            onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
+            onLongClick = { editingOrder = true },
+            compact = true,
+            spacing = 22.dp,
+            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+        )
 
         if (state.listeningLoading) {
             LinearProgressIndicator(
@@ -726,33 +758,6 @@ private fun BookmarksTab(
             }
         }
         if (rows.isEmpty()) item { Empty("暂无书签") }
-    }
-}
-
-/** Retracts the floating chrome once the list leaves its first row. */
-@Composable
-private fun ScrollHideEffect(
-    state: androidx.compose.foundation.lazy.LazyListState,
-    onBarsHidden: (Boolean) -> Unit,
-) {
-    androidx.compose.runtime.LaunchedEffect(state) {
-        var anchor = 0
-        androidx.compose.runtime.snapshotFlow {
-            state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            val position = index * 100_000 + offset
-            when {
-                position > anchor + 120 -> {
-                    anchor = position
-                    onBarsHidden(true)
-                }
-
-                position < anchor - 120 -> {
-                    anchor = position
-                    onBarsHidden(false)
-                }
-            }
-        }
     }
 }
 

@@ -15,6 +15,29 @@ data class RankingListInfo(
     val coverUrl: String? = null,
 )
 
+/** One channel dimension under a ranking cluster (e.g. 全站 / 有声书 / 相声评书 / 儿童). */
+data class RankCategoryTab(
+    val categoryCode: String,
+    val title: String,
+    val rankId: Int = 0,
+)
+
+/** One ranking cluster (e.g. 热播榜 / 新品榜 / 畅销榜 / 口碑榜) and its channel tabs. */
+data class RankClusterTab(
+    val clusterCode: String,
+    val title: String,
+    val shortTitle: String,
+    val categories: List<RankCategoryTab>,
+)
+
+/** Route spec for the secondary "全部专辑 / 分类专辑" 2-column browser screen. */
+data class AlbumBrowserSpec(
+    val title: String = "全部专辑",
+    val initialCategoryId: Int = 0,
+    val lockedCategory: HomeCategory? = null,
+    val initialSubcategory: String? = null,
+)
+
 /** A secondary tab inside one channel. */
 data class HomeTab(val tabId: Int, val title: String)
 

@@ -1,10 +1,16 @@
 package teikengstudio.xmpro.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,12 +48,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Floating frosted-glass mini player aligned with [FloatingBottomBar].
- * Displays circular progress around play/pause and supports horizontal swipe
- * to switch between previous and next episodes.
+ * Compact mini-player deck embedded as the upper half of [UnifiedBottomDock].
+ * Supports horizontal swipe to switch episodes with smooth 250ms content crossfade
+ * and circular playback progress around the play/pause button.
  */
 @Composable
-fun PlayerBar(
+fun PlayerBarContent(
     state: UiState,
     positionMs: StateFlow<Long>,
     onToggle: () -> Unit,
@@ -68,60 +74,61 @@ fun PlayerBar(
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val visualOffset by animateFloatAsState(
         targetValue = dragOffset.coerceIn(-48f, 48f),
-        animationSpec = spring(stiffness = 500f),
+        animationSpec = XmMotion.defaultSpatial(),
         label = "miniDrag",
     )
     val scheme = MaterialTheme.colorScheme
+    val toggleInteraction = remember { MutableInteractionSource() }
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .dockSurface(radius = 22.dp)
-                .clickable(onClick = onOpenPlayer)
-                .pointerInput(state.playing?.id) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            when {
-                                dragOffset <= -64f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onNext()
-                                }
-                                dragOffset >= 64f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onPrevious()
-                                }
+            .height(54.dp)
+            .clickable(onClick = onOpenPlayer)
+            .pointerInput(state.playing?.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragOffset <= -64f -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
                             }
-                            dragOffset = 0f
-                        },
-                        onDragCancel = { dragOffset = 0f },
-                        onHorizontalDrag = { _, dragAmount ->
-                            dragOffset += dragAmount
-                        },
-                    )
-                }
-                .padding(start = 10.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .graphicsLayer { translationX = visualOffset * 0.45f },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Cover(state.playing?.coverUrl, 40)
+                            dragOffset >= 64f -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrevious()
+                            }
+                        }
+                        dragOffset = 0f
+                    },
+                    onDragCancel = { dragOffset = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragOffset += dragAmount
+                    },
+                )
+            }
+            .padding(start = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedContent(
+            targetState = Triple(state.playing?.id ?: title, state.playing?.coverUrl, title),
+            modifier = Modifier
+                .weight(1f)
+                .graphicsLayer { translationX = visualOffset * 0.45f },
+            transitionSpec = {
+                (slideInHorizontally(XmMotion.contentSwap()) { it / 6 } + fadeIn(XmMotion.overlayIn())) togetherWith
+                    (slideOutHorizontally(XmMotion.overlayOut()) { -it / 6 } + fadeOut(XmMotion.overlayOut()))
+            },
+            label = "miniTrackSwap",
+        ) { (_, coverUrl, trackTitle) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cover(coverUrl, 38)
                 Column(
                     Modifier
                         .weight(1f)
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = 10.dp),
                 ) {
                     Text(
-                        title,
+                        trackTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium,
@@ -141,52 +148,93 @@ fun PlayerBar(
                     )
                 }
             }
+        }
 
-            // Circular progress ring wrapped around the play/pause toggle.
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center,
-            ) {
-                val trackColor = scheme.outlineVariant.copy(alpha = 0.65f)
-                val activeColor = scheme.primary
-                Canvas(modifier = Modifier.size(32.dp)) {
-                    val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+        // Circular progress ring wrapped around the play/pause toggle.
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .expressivePress(toggleInteraction, pressedScale = 0.90f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = toggleInteraction,
+                    indication = null,
+                    onClick = onToggle,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val trackColor = scheme.outlineVariant.copy(alpha = 0.65f)
+            val activeColor = scheme.primary
+            Canvas(modifier = Modifier.size(31.dp)) {
+                val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke,
+                )
+                if (progress > 0f) {
                     drawArc(
-                        color = trackColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
+                        color = activeColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress,
                         useCenter = false,
                         style = stroke,
                     )
-                    if (progress > 0f) {
-                        drawArc(
-                            color = activeColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f * progress,
-                            useCenter = false,
-                            style = stroke,
-                        )
-                    }
                 }
-                Icon(
-                    if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (state.isPlaying) "暂停" else "播放",
-                    tint = scheme.onSurface,
-                    modifier = Modifier.size(18.dp),
-                )
             }
+            Icon(
+                if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (state.isPlaying) "暂停" else "播放",
+                tint = scheme.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+        }
 
-            IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "停止",
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+        IconButton(onClick = onStop, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "停止",
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+    }
+}
+
+/** Standalone mini-player wrapper retained for compatibility. */
+@Composable
+fun PlayerBar(
+    state: UiState,
+    positionMs: StateFlow<Long>,
+    onToggle: () -> Unit,
+    onStop: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    if (state.playingTitle == null) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .dockSurface(radius = 22.dp),
+        ) {
+            PlayerBarContent(
+                state = state,
+                positionMs = positionMs,
+                onToggle = onToggle,
+                onStop = onStop,
+                onOpenPlayer = onOpenPlayer,
+                onNext = onNext,
+                onPrevious = onPrevious,
+            )
         }
     }
 }

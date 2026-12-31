@@ -289,8 +289,10 @@ fun SettingsScreen(
     onExportBackup: (android.net.Uri, Boolean) -> Unit,
     onImportBackup: (android.net.Uri) -> Unit,
     smsLogin: SmsLoginCallbacks,
+    onSubpageChange: (Boolean) -> Unit = {},
 ) {
     var page by remember { mutableStateOf(SettingsPage.Root) }
+    LaunchedEffect(page) { onSubpageChange(page != SettingsPage.Root) }
     var showCookie by remember { mutableStateOf(false) }
     var showSms by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
@@ -318,35 +320,29 @@ fun SettingsScreen(
                 val enteringSubpage = targetState != SettingsPage.Root
                 if (enteringSubpage) {
                     (slideInHorizontally(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
+                        animationSpec = XmMotion.defaultSpatial(),
                         initialOffsetX = { it / 4 },
-                    ) + fadeIn(tween(220))) togetherWith (
+                    ) + fadeIn(XmMotion.overlayIn())) togetherWith (
                         slideOutHorizontally(
-                            animationSpec = tween(200),
+                            animationSpec = XmMotion.panelOut(),
                             targetOffsetX = { -it / 10 },
-                        ) + fadeOut(tween(150)) + scaleOut(
+                        ) + fadeOut(XmMotion.overlayOut()) + scaleOut(
                             targetScale = 0.97f,
-                            animationSpec = tween(200),
+                            animationSpec = XmMotion.panelOut(),
                         )
                         )
                 } else {
                     (slideInHorizontally(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
+                        animationSpec = XmMotion.defaultSpatial(),
                         initialOffsetX = { -it / 8 },
-                    ) + fadeIn(tween(220)) + scaleIn(
+                    ) + fadeIn(XmMotion.overlayIn()) + scaleIn(
                         initialScale = 0.97f,
-                        animationSpec = tween(220),
+                        animationSpec = XmMotion.contentSwap(),
                     )) togetherWith (
                         slideOutHorizontally(
-                            animationSpec = tween(190),
+                            animationSpec = XmMotion.panelOut(),
                             targetOffsetX = { it / 4 },
-                        ) + fadeOut(tween(140))
+                        ) + fadeOut(XmMotion.overlayOut())
                         )
                 }
             },
@@ -773,7 +769,7 @@ private fun SettingsRoot(
             "我的",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 6.dp, top = 16.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 10.dp),
         )
         SettingsGroup(elevated = true) {
             ProfileHeader(

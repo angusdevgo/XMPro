@@ -1,8 +1,11 @@
 package teikengstudio.xmpro.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,12 +34,12 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,13 +52,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import teikengstudio.xmpro.model.Track
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -77,6 +84,7 @@ fun AlbumScreen(
     onSelectRange: (Int?, Int?) -> Unit,
     onDownload: (List<Track>) -> Unit = {},
     onOpenComments: (String) -> Unit = {},
+    onBarsHidden: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -86,12 +94,33 @@ fun AlbumScreen(
     var expandIntro by remember { mutableStateOf(false) }
     var rangeSheet by remember { mutableStateOf(false) }
     var confirmAll by remember { mutableStateOf(false) }
+    var descending by rememberSaveable(album?.id) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    ScrollHideEffect(listState, onBarsHidden)
     // Only a finished file is "downloaded"; queued rows still show the entry.
     val downloaded = state.downloads
         .filter { it.state == teikengstudio.xmpro.download.DownloadState.DONE }
         .map { it.id }
         .toSet()
-    val window = state.albumTracks()
+    val baseWindow = state.albumTracks()
+    val window = remember(baseWindow, descending) {
+        if (descending) baseWindow.asReversed() else baseWindow
+    }
+    val playingIdxInWindow = remember(window, state.playing?.id) {
+        val pid = state.playing?.id ?: return@remember -1
+        window.indexOfFirst { it.id == pid }
+    }
+    val collapsedTitle by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
+        }
+    }
+    val topBarTitleAlpha by animateFloatAsState(
+        targetValue = if (collapsedTitle || album == null) 1f else 0f,
+        animationSpec = if (collapsedTitle) XmMotion.overlayIn() else XmMotion.overlayOut(),
+        label = "albumTitleAlpha",
+    )
 
     val heroCover = album?.coverUrl ?: page?.tracks?.firstOrNull()?.coverUrl
 
@@ -112,6 +141,7 @@ fun AlbumScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = topBarTitleAlpha * 0.92f))
                     .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -128,7 +158,9 @@ fun AlbumScreen(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(topBarTitleAlpha),
                 )
                 if (album != null) {
                     TextButton(
@@ -178,6 +210,7 @@ fun AlbumScreen(
             if (page != null && album != null) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
+                    state = listState,
                     contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
                 ) {
                     item(key = "album-hero") {
@@ -190,6 +223,7 @@ fun AlbumScreen(
                                 Cover(
                                     url = album.coverUrl ?: page.tracks.firstOrNull()?.coverUrl,
                                     size = 96,
+                                    modifier = Modifier.sharedAlbumCover(album.id),
                                 )
                                 Column(
                                     modifier = Modifier
@@ -219,11 +253,12 @@ fun AlbumScreen(
                                             album.intro,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = if (expandIntro) 12 else 3,
+                                            maxLines = if (expandIntro) 14 else 3,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(top = 8.dp)
+                                                .animateContentSize(XmMotion.contentSize)
                                                 .clickable { expandIntro = !expandIntro },
                                         )
                                     }
@@ -231,13 +266,12 @@ fun AlbumScreen(
                             }
 
                             Row(
-                                modifier = Modifier.padding(top = 14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 14.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // The cloud history knows the last episode of this
-                                // album, so the button resumes it instead of always
-                                // restarting from episode one.
                                 val resume = state.albumResume
                                 val resumeLabel = resume?.let { record ->
                                     val ordinal = record.track.orderNo
@@ -245,6 +279,7 @@ fun AlbumScreen(
                                         ?: teikengstudio.xmpro.model.episodeHint(record.track.title)
                                     if (ordinal != null) "继续播放 第 $ordinal 集" else "继续播放"
                                 }
+                                val playInteraction = remember { MutableInteractionSource() }
                                 Button(
                                     onClick = {
                                         if (resume != null) {
@@ -256,8 +291,12 @@ fun AlbumScreen(
                                             page.tracks.firstOrNull()?.let(onPlay)
                                         }
                                     },
+                                    interactionSource = playInteraction,
                                     shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .expressivePress(playInteraction, pressedScale = 0.96f),
                                 ) {
                                     Icon(
                                         Icons.Filled.PlayArrow,
@@ -269,6 +308,7 @@ fun AlbumScreen(
                                         resumeLabel ?: "播放第 1 集",
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 OutlinedButton(
@@ -348,6 +388,47 @@ fun AlbumScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.weight(1f))
+                        if (playingIdxInWindow >= 0) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        listState.animateScrollToItem((playingIdxInWindow + 2).coerceAtLeast(0))
+                                    }
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.MyLocation,
+                                    contentDescription = "定位当前集",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { descending = !descending },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(end = 6.dp),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Filled.SwapVert,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    if (descending) "倒序" else "正序",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
                         Surface(
                             onClick = { rangeSheet = true },
                             shape = RoundedCornerShape(8.dp),
@@ -407,12 +488,7 @@ fun AlbumScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (active) {
-                                    Icon(
-                                        Icons.Filled.GraphicEq,
-                                        contentDescription = "正在播放",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(19.dp),
-                                    )
+                                    NowPlayingWave(isPlaying = state.isPlaying)
                                 } else {
                                     Text(
                                         "%02d".format(order),
@@ -477,34 +553,47 @@ fun AlbumScreen(
                 }
             }
             if (confirmAll) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { confirmAll = false },
-                    title = { Text("下载整本") },
-                    text = {
-                        val count = window.count { it.id !in downloaded }
+                AppBottomSheet(onDismissRequest = { confirmAll = false }) {
+                    val count = window.count { it.id !in downloaded }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+                        Text(
+                            "下载整本",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Text(
                             if (count == 0) {
-                                "这本专辑的剧集都已加入下载。"
+                                "这本专辑当前列表里的剧集都已加入下载。"
                             } else {
-                                "将把当前列表里的 $count 集加入下载队列，全部完成前会一直显示在「我的 · 下载」里。"
+                                "将把当前列表里的 $count 集加入下载队列，可在「我的 · 下载」查看进度。"
                             },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                confirmAll = false
-                                onDownload(window.filterNot { it.id in downloaded })
-                            },
-                            enabled = window.any { it.id !in downloaded },
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 18.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("开始下载")
+                            OutlinedButton(
+                                onClick = { confirmAll = false },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("取消") }
+                            Button(
+                                onClick = {
+                                    confirmAll = false
+                                    onDownload(window.filterNot { it.id in downloaded })
+                                },
+                                enabled = count > 0,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("开始下载") }
                         }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmAll = false }) { Text("取消") }
-                    },
-                )
+                    }
+                }
             }
 
             if (rangeSheet) {

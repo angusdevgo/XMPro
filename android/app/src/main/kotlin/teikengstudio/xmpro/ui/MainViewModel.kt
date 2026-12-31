@@ -123,6 +123,28 @@ data class UiState(
     val rankingLoading: Boolean = false,
     val rankingLoadingMore: Boolean = false,
     val rankingError: String? = null,
+    /** Two-tier official ranking clusters (热播/新品/畅销/口碑 × 全站/有声书/相声评书/儿童…). */
+    val rankClusters: List<teikengstudio.xmpro.model.RankClusterTab> = emptyList(),
+    val selectedRankClusterCode: String? = null,
+    val selectedRankCategoryCode: String? = null,
+    val clusterRankAlbums: List<Album> = emptyList(),
+    val clusterRankStats: Map<String, HomeAlbumStats> = emptyMap(),
+    val clusterRankLoading: Boolean = false,
+    val clusterRankError: String? = null,
+    /** Representative cover thumbnails for subcategory cards (`"$categoryId:$subName"` -> coverUrl). */
+    val subcategoryCovers: Map<String, String> = emptyMap(),
+    /** Secondary "全部专辑 / 分类专辑" 2-column browser overlay. */
+    val albumBrowser: teikengstudio.xmpro.model.AlbumBrowserSpec? = null,
+    val browserCategoryId: Int = 0,
+    val browserSubcategory: String? = null,
+    val browserSort: Int = 1,
+    val browserAlbums: List<Album> = emptyList(),
+    val browserStats: Map<String, HomeAlbumStats> = emptyMap(),
+    val browserPage: Int = 0,
+    val browserHasMore: Boolean = false,
+    val browserLoading: Boolean = false,
+    val browserLoadingMore: Boolean = false,
+    val browserError: String? = null,
     val subscriptions: List<SubscriptionItem> = emptyList(),
     val moreSubscriptions: Boolean = false,
     val updates: List<UpdateItem> = emptyList(),
@@ -459,6 +481,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     private var categorySeq = 0L
     private var novelSeq = 0L
+    private var rankClusterSeq = 0L
+    private var browserSeq = 0L
+    private val subcategoryCoverRequests = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun loadHome() {
         _state.update { it.copy(homeLoading = true, homeError = null) }
@@ -487,6 +512,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     loadChannel(experience, selected, null)
                 }
                 loadCategoriesAndFirstPage(experience)
+                loadRankClusters(experience, force = false)
             } catch (error: Exception) {
                 _state.update { it.copy(homeLoading = false, homeError = describe(error)) }
             }
@@ -711,6 +737,337 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 if (_state.value.selectedRankingKey != key) return@launch
                 _state.update {
                     it.copy(rankingLoadingMore = false, message = describe(error))
+                }
+            }
+        }
+    }
+
+    private fun loadRankClusters(experience: XmlyExperience, force: Boolean) {
+        viewModelScope.launch {
+            val current = _state.value
+            if (!force && current.rankClusters.isNotEmpty() && current.clusterRankAlbums.isNotEmpty()) return@launch
+            _state.update { it.copy(clusterRankLoading = true, clusterRankError = null) }
+            try {
+                val clusters = if (!force && current.rankClusters.isNotEmpty()) {
+                    current.rankClusters
+                } else {
+                    withContext(Dispatchers.IO) { experience.rankClusters() }
+                }
+                if (clusters.isEmpty()) {
+                    _state.update { it.copy(clusterRankLoading = false) }
+                    return@launch
+                }
+                val cluster = current.selectedRankClusterCode
+                    ?.let { code -> clusters.firstOrNull { it.clusterCode == code } }
+                    ?: clusters.first()
+                val category = current.selectedRankCategoryCode
+                    ?.let { code -> cluster.categories.firstOrNull { it.categoryCode == code } }
+                    ?: cluster.categories.first()
+                _state.update {
+                    it.copy(
+                        rankClusters = clusters,
+                        selectedRankClusterCode = cluster.clusterCode,
+                        selectedRankCategoryCode = category.categoryCode,
+                    )
+                }
+                fetchClusterRankAlbums(cluster.clusterCode, category.categoryCode)
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(clusterRankLoading = false, clusterRankError = describe(error))
+                }
+            }
+        }
+    }
+
+    fun selectRankCluster(clusterCode: String) {
+        val current = _state.value
+        val cluster = current.rankClusters.firstOrNull { it.clusterCode == clusterCode } ?: return
+        val category = current.selectedRankCategoryCode
+            ?.let { code -> cluster.categories.firstOrNull { it.categoryCode == code } }
+            ?: cluster.categories.first()
+        if (current.selectedRankClusterCode == cluster.clusterCode &&
+            current.selectedRankCategoryCode == category.categoryCode &&
+            current.clusterRankAlbums.isNotEmpty()
+        ) {
+            return
+        }
+        _state.update {
+            it.copy(
+                selectedRankClusterCode = cluster.clusterCode,
+                selectedRankCategoryCode = category.categoryCode,
+                clusterRankAlbums = emptyList(),
+                clusterRankStats = emptyMap(),
+                clusterRankLoading = true,
+                clusterRankError = null,
+            )
+        }
+        fetchClusterRankAlbums(cluster.clusterCode, category.categoryCode)
+    }
+
+    fun selectRankCategory(categoryCode: String) {
+        val current = _state.value
+        val cluster = current.rankClusters.firstOrNull { it.clusterCode == current.selectedRankClusterCode }
+            ?: current.rankClusters.firstOrNull()
+            ?: return
+        val targetCluster = if (cluster.categories.any { it.categoryCode == categoryCode }) {
+            cluster
+        } else {
+            current.rankClusters.firstOrNull { c -> c.categories.any { it.categoryCode == categoryCode } }
+                ?: return
+        }
+        if (current.selectedRankClusterCode == targetCluster.clusterCode &&
+            current.selectedRankCategoryCode == categoryCode &&
+            current.clusterRankAlbums.isNotEmpty()
+        ) {
+            return
+        }
+        _state.update {
+            it.copy(
+                selectedRankClusterCode = targetCluster.clusterCode,
+                selectedRankCategoryCode = categoryCode,
+                clusterRankAlbums = emptyList(),
+                clusterRankStats = emptyMap(),
+                clusterRankLoading = true,
+                clusterRankError = null,
+            )
+        }
+        fetchClusterRankAlbums(targetCluster.clusterCode, categoryCode)
+    }
+
+    fun refreshCurrentRank() {
+        val current = _state.value
+        val cluster = current.selectedRankClusterCode
+        val category = current.selectedRankCategoryCode
+        if (cluster != null && category != null && current.rankClusters.isNotEmpty()) {
+            _state.update { it.copy(clusterRankLoading = true, clusterRankError = null) }
+            fetchClusterRankAlbums(cluster, category)
+        } else {
+            viewModelScope.launch {
+                val experience = withContext(Dispatchers.IO) {
+                    XmlyExperience(container.client(container.activeAccount))
+                }
+                loadRankClusters(experience, force = true)
+            }
+        }
+    }
+
+    private fun fetchClusterRankAlbums(clusterCode: String, categoryCode: String) {
+        val seq = ++rankClusterSeq
+        viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    XmlyExperience(container.client(container.activeAccount))
+                        .clusterRankAlbums(clusterCode, categoryCode)
+                }
+                if (seq != rankClusterSeq) return@launch
+                _state.update {
+                    it.copy(
+                        clusterRankAlbums = page.albums,
+                        clusterRankStats = page.stats,
+                        clusterRankLoading = false,
+                        clusterRankError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                if (seq != rankClusterSeq) return@launch
+                _state.update {
+                    it.copy(clusterRankLoading = false, clusterRankError = describe(error))
+                }
+            }
+        }
+    }
+
+    /** Lazily fetches representative cover thumbnails for visible subcategory cards (cached in memory). */
+    fun prefetchSubcategoryCovers(category: teikengstudio.xmpro.model.HomeCategory) {
+        val pending = category.subcategories
+            .take(16)
+            .filter { sub ->
+                val key = "${category.id}:${sub.name}"
+                key !in _state.value.subcategoryCovers && subcategoryCoverRequests.add(key)
+            }
+        if (pending.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val experience = XmlyExperience(container.client(container.activeAccount))
+            for (batch in pending.chunked(4)) {
+                val resolved = coroutineScope {
+                    batch.map { sub ->
+                        async {
+                            val cover = runCatching {
+                                experience.categoryAlbums(
+                                    categoryId = category.id,
+                                    subcategory = sub.name,
+                                    sort = 1,
+                                    page = 1,
+                                    pageSize = 1,
+                                ).albums.firstOrNull()?.coverUrl
+                            }.getOrNull()
+                            ("${category.id}:${sub.name}") to cover
+                        }
+                    }.awaitAll()
+                }
+                val hits = resolved.mapNotNull { (k, v) -> v?.let { k to it } }.toMap()
+                if (hits.isNotEmpty()) {
+                    _state.update { it.copy(subcategoryCovers = it.subcategoryCovers + hits) }
+                }
+            }
+        }
+    }
+
+    fun openAlbumBrowser(spec: teikengstudio.xmpro.model.AlbumBrowserSpec) {
+        val catId = spec.lockedCategory?.id ?: spec.initialCategoryId
+        _state.update {
+            it.copy(
+                albumBrowser = spec,
+                browserCategoryId = catId,
+                browserSubcategory = spec.initialSubcategory,
+                browserSort = 1,
+                browserAlbums = emptyList(),
+                browserStats = emptyMap(),
+                browserPage = 0,
+                browserHasMore = false,
+                browserLoading = true,
+                browserLoadingMore = false,
+                browserError = null,
+            )
+        }
+        fetchBrowserAlbums(catId, spec.initialSubcategory, sort = 1, page = 1, append = false)
+    }
+
+    fun closeAlbumBrowser() {
+        browserSeq++
+        _state.update {
+            it.copy(
+                albumBrowser = null,
+                browserLoading = false,
+                browserLoadingMore = false,
+                browserError = null,
+            )
+        }
+    }
+
+    fun selectBrowserCategory(categoryId: Int) {
+        val current = _state.value
+        if (current.browserCategoryId == categoryId && current.browserSubcategory == null && current.browserAlbums.isNotEmpty()) {
+            return
+        }
+        _state.update {
+            it.copy(
+                browserCategoryId = categoryId,
+                browserSubcategory = null,
+                browserAlbums = emptyList(),
+                browserStats = emptyMap(),
+                browserPage = 0,
+                browserHasMore = false,
+                browserLoading = true,
+                browserLoadingMore = false,
+                browserError = null,
+            )
+        }
+        fetchBrowserAlbums(categoryId, null, current.browserSort, page = 1, append = false)
+    }
+
+    fun selectBrowserSubcategory(subcategory: String?) {
+        val current = _state.value
+        if (current.browserSubcategory == subcategory && current.browserAlbums.isNotEmpty()) return
+        _state.update {
+            it.copy(
+                browserSubcategory = subcategory,
+                browserAlbums = emptyList(),
+                browserStats = emptyMap(),
+                browserPage = 0,
+                browserHasMore = false,
+                browserLoading = true,
+                browserLoadingMore = false,
+                browserError = null,
+            )
+        }
+        fetchBrowserAlbums(current.browserCategoryId, subcategory, current.browserSort, page = 1, append = false)
+    }
+
+    fun selectBrowserSort(sort: Int) {
+        val current = _state.value
+        if (current.browserSort == sort && current.browserAlbums.isNotEmpty()) return
+        _state.update {
+            it.copy(
+                browserSort = sort,
+                browserAlbums = emptyList(),
+                browserStats = emptyMap(),
+                browserPage = 0,
+                browserHasMore = false,
+                browserLoading = true,
+                browserLoadingMore = false,
+                browserError = null,
+            )
+        }
+        fetchBrowserAlbums(current.browserCategoryId, current.browserSubcategory, sort, page = 1, append = false)
+    }
+
+    fun refreshBrowserAlbums() {
+        val current = _state.value
+        _state.update { it.copy(browserLoading = true, browserError = null) }
+        fetchBrowserAlbums(current.browserCategoryId, current.browserSubcategory, current.browserSort, page = 1, append = false)
+    }
+
+    fun loadMoreBrowserAlbums() {
+        val current = _state.value
+        if (current.browserLoading || current.browserLoadingMore || !current.browserHasMore) return
+        _state.update { it.copy(browserLoadingMore = true) }
+        fetchBrowserAlbums(
+            categoryId = current.browserCategoryId,
+            subcategory = current.browserSubcategory,
+            sort = current.browserSort,
+            page = current.browserPage + 1,
+            append = true,
+        )
+    }
+
+    private fun fetchBrowserAlbums(
+        categoryId: Int,
+        subcategory: String?,
+        sort: Int,
+        page: Int,
+        append: Boolean,
+    ) {
+        val seq = ++browserSeq
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    XmlyExperience(container.client(container.activeAccount))
+                        .categoryAlbums(
+                            categoryId = categoryId,
+                            subcategory = subcategory,
+                            sort = sort,
+                            page = page,
+                            pageSize = 20,
+                        )
+                }
+                if (seq != browserSeq) return@launch
+                _state.update { state ->
+                    val merged = if (append) {
+                        val existing = state.browserAlbums.mapTo(mutableSetOf()) { it.id }
+                        state.browserAlbums + result.albums.filter { existing.add(it.id) }
+                    } else {
+                        result.albums
+                    }
+                    state.copy(
+                        browserAlbums = merged,
+                        browserStats = if (append) state.browserStats + result.stats else result.stats,
+                        browserPage = page,
+                        browserHasMore = result.hasMore,
+                        browserLoading = false,
+                        browserLoadingMore = false,
+                        browserError = null,
+                    )
+                }
+            } catch (error: Exception) {
+                if (seq != browserSeq) return@launch
+                _state.update {
+                    it.copy(
+                        browserLoading = false,
+                        browserLoadingMore = false,
+                        browserError = if (!append) describe(error) else null,
+                        message = if (append) describe(error) else it.message,
+                    )
                 }
             }
         }

@@ -1,20 +1,19 @@
 package teikengstudio.xmpro.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,70 +26,70 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.launch
 import teikengstudio.xmpro.model.Album
+import teikengstudio.xmpro.model.AlbumBrowserSpec
 import teikengstudio.xmpro.model.HomeAlbumStats
 import teikengstudio.xmpro.model.HomeCategory
-import teikengstudio.xmpro.model.HomeCategoryGroup
 import teikengstudio.xmpro.model.HomeChannel
 import teikengstudio.xmpro.model.HomeSection
-import teikengstudio.xmpro.model.HomeSubcategory
-import teikengstudio.xmpro.model.RANKING_CHANNEL_ID
-import teikengstudio.xmpro.model.RankingListInfo
 import teikengstudio.xmpro.model.Track
+
+private val HOME_TOP_TABS = listOf("精选", "分类", "排行")
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -106,576 +105,197 @@ fun HomeScreen(
     onSelectChannel: (Int) -> Unit,
     onSelectTab: (Int) -> Unit,
     onSelectCategory: (Int) -> Unit = {},
-    onSelectSubcategory: (String?) -> Unit = {},
-    onSelectCategorySort: (Int) -> Unit = {},
-    onLoadMoreCategory: () -> Unit = {},
-    onMoveCategory: (Int, Int) -> Unit = { _, _ -> },
-    onHideCategory: (Int) -> Unit = {},
-    onShowCategory: (Int) -> Unit = {},
-    onResetCategories: () -> Unit = {},
-    onSelectNovelSubcategory: (String?) -> Unit = {},
-    onSelectNovelSort: (Int) -> Unit = {},
-    onLoadMoreNovel: () -> Unit = {},
-    onSelectRanking: (String) -> Unit = {},
-    onLoadMoreRanking: () -> Unit = {},
     onMoveChannel: (Int, Int) -> Unit = { _, _ -> },
     onHideChannel: (Int) -> Unit = {},
     onShowChannel: (Int) -> Unit = {},
     onResetChannels: () -> Unit = {},
-    barsVisible: Boolean = true,
+    onSelectRankCluster: (String) -> Unit = {},
+    onSelectRankCategory: (String) -> Unit = {},
+    onRefreshRank: () -> Unit = {},
+    onPrefetchSubcategoryCovers: (HomeCategory) -> Unit = {},
+    onOpenAlbumBrowser: (AlbumBrowserSpec) -> Unit = {},
     onBarsHidden: (Boolean) -> Unit = {},
 ) {
-    var editingChannels by remember { mutableStateOf(false) }
-    var pickingCategory by remember { mutableStateOf(false) }
-    var pickingNovelSub by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-    ScrollHideEffect(listState, onBarsHidden)
-    var query by remember { mutableStateOf(state.query) }
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val pagerState = rememberPagerState(pageCount = { HOME_TOP_TABS.size })
+    var query by remember { mutableStateOf(state.query) }
+    var editingChannels by remember { mutableStateOf(false) }
     val showingSearch = state.query.isNotEmpty()
+
     val allCategories = remember(state.categoryGroups) {
-        state.categoryGroups.flatMap { it.categories }
+        state.categoryGroups.flatMap { it.categories }.distinctBy { it.id }
     }
     val visibleCategories = remember(state.visibleCategories, allCategories) {
         state.visibleCategories.ifEmpty { allCategories }
     }
-    val selectedCategory = remember(visibleCategories, allCategories, state.selectedCategoryId) {
-        visibleCategories.firstOrNull { it.id == state.selectedCategoryId }
-            ?: allCategories.firstOrNull { it.id == state.selectedCategoryId }
-            ?: visibleCategories.firstOrNull()
-    }
-    val novelSubcategories = remember(allCategories) {
-        val raw = allCategories.firstOrNull { it.id == 3 }?.subcategories.orEmpty()
-        val priority = listOf(
-            "言情", "悬疑", "都市", "幻想", "武侠", "历史",
-            "男生最爱", "女生最爱", "仙侠幻想", "都市重生", "悬疑推理",
-            "历史纵横", "古风言情", "宫闱宅斗", "三体科幻", "出版小说",
-            "热门小说", "免费精选",
-        )
-        val byName = raw.associateBy { it.name }
-        val head = priority.mapNotNull { byName[it] }
-        val headNames = head.mapTo(mutableSetOf()) { it.name }
-        head + raw.filter { it.name !in headNames }
-    }
-    val isRecommend = state.channelId == 2 ||
-        state.channels.firstOrNull { it.pageId == state.channelId }?.title == "推荐"
-    val isNovel = state.channelId == 22 ||
-        state.channels.firstOrNull { it.pageId == state.channelId }?.title == "小说"
-    val isRankingChannel = state.channelId == RANKING_CHANNEL_ID
 
-    val scheme = MaterialTheme.colorScheme
-    val isDark = scheme.surface.luminance() < 0.25f
+    LaunchedEffect(state.query) {
+        if (state.query.isEmpty() && query.isNotEmpty()) query = ""
+    }
 
     Column(
-        Modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(scheme.background),
     ) {
-        AnimatedVisibility(
-            visible = barsVisible || showingSearch || searchExpanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+        // 1. Clean editorial header: "发现好声音" + search capsule + ⊞ All Albums + ↻ Refresh.
+        Text(
+            text = "发现好声音",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column {
-                if (showingSearch || searchExpanded) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            CapsuleSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索专辑、声音、主播",
+                onClear = {
+                    query = ""
+                    onClearSearch()
+                },
+                onSearch = {
+                    keyboard?.hide()
+                    if (query.isNotBlank()) onSearch(query.trim(), state.searchKind)
+                },
+                modifier = Modifier.weight(1f),
+            )
+            if (showingSearch) {
+                TextButton(
+                    onClick = {
+                        keyboard?.hide()
+                        query = ""
+                        onClearSearch()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text("取消", style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                IconButton(
+                    onClick = { onOpenAlbumBrowser(AlbumBrowserSpec(title = "全部专辑", initialCategoryId = 0)) },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.GridView,
+                        contentDescription = "全部专辑",
+                        tint = scheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                if (pagerState.currentPage == 0) {
+                    IconButton(
+                        onClick = onRefreshHome,
+                        modifier = Modifier.size(40.dp),
                     ) {
-                        CapsuleSearchField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = "搜索专辑或声音",
-                            onClear = {
-                                query = ""
-                                onClearSearch()
-                            },
-                            onSearch = {
-                                keyboard?.hide()
-                                onSearch(query, state.searchKind)
-                            },
-                            modifier = Modifier.weight(1f),
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "刷新",
+                            tint = scheme.onSurface,
+                            modifier = Modifier.size(22.dp),
                         )
-                        TextButton(
-                            onClick = {
-                                keyboard?.hide()
-                                query = ""
-                                searchExpanded = false
-                                if (showingSearch) onClearSearch()
-                            },
-                        ) {
-                            Text("取消", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                } else {
-                    // Clean editorial top bar: left-aligned large tabs + right search & tune icons.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LazyRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            items(state.channels, key = { it.pageId }) { channel ->
-                                EditorialTopTab(
-                                    selected = channel.pageId == state.channelId,
-                                    label = channel.title,
-                                    onClick = { onSelectChannel(channel.pageId) },
-                                )
-                            }
-                            item(key = "ranking-channel") {
-                                EditorialTopTab(
-                                    selected = isRankingChannel,
-                                    label = "排行",
-                                    onClick = { onSelectChannel(RANKING_CHANNEL_ID) },
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { searchExpanded = true },
-                            modifier = Modifier.size(38.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = "搜索",
-                                tint = scheme.onSurface,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { editingChannels = true },
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Tune,
-                                contentDescription = "编辑频道",
-                                tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                }
-                if (!showingSearch && !searchExpanded && state.tabs.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        items(state.tabs, key = { it.tabId }) { tab ->
-                            InlineFilterTab(
-                                selected = tab.tabId == state.tabId && (!isNovel || state.novelSubcategory == null),
-                                label = tab.title,
-                                onClick = {
-                                    if (isNovel) onSelectNovelSubcategory(null)
-                                    onSelectTab(tab.tabId)
-                                },
-                            )
-                        }
-                    }
-                }
-                if (showingSearch) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(listOf("album" to "专辑", "track" to "声音")) { (kind, label) ->
-                            PillChip(
-                                selected = state.searchKind == kind,
-                                label = label,
-                                compact = true,
-                                onClick = { onSearch(state.query, kind) },
-                            )
-                        }
                     }
                 }
             }
         }
-        if ((state.homeLoading || (isRankingChannel && state.rankingLoading)) && !showingSearch || state.searching) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
-        }
-        val error = when {
-            showingSearch -> state.searchError
-            isRankingChannel -> state.rankingError
-            else -> state.homeError
-        }
-        if (error != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    error,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+
+        // 2. Centered primary navigation: 精选 | 分类 | 排行 (or search type switch while searching).
+        AnimatedContent(
+            targetState = showingSearch,
+            transitionSpec = { fadeIn(XmMotion.overlayIn()) togetherWith fadeOut(XmMotion.overlayOut()) },
+            label = "homeHeaderTabs",
+        ) { isSearch ->
+            if (isSearch) {
+                UnderlineTabBar(
+                    tabs = listOf("专辑", "声音"),
+                    selectedIndex = if (state.searchKind == "album") 0 else 1,
+                    onSelect = { idx ->
+                        onSearch(state.query, if (idx == 0) "album" else "track")
+                    },
+                    centered = true,
+                    compact = true,
+                    spacing = 36.dp,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            } else {
+                UnderlineTabBar(
+                    tabs = HOME_TOP_TABS,
+                    selectedIndex = pagerState.currentPage,
+                    onSelect = { index ->
+                        scope.launch { pagerState.animateScrollToPage(index) }
+                    },
+                    centered = true,
+                    spacing = 32.dp,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
                 )
             }
         }
-        PullToRefreshBox(
-            isRefreshing = (state.homeLoading || (isRankingChannel && state.rankingLoading)) && !showingSearch,
-            onRefresh = { if (!showingSearch) onRefreshHome() },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(top = 2.dp, bottom = bottomInset),
-            ) {
-            if (showingSearch) {
-                if (state.searchKind == "album") {
-                    items(state.albums, key = { "album-${it.id}" }) { album ->
-                        AlbumCard(
-                            album = album,
-                            stats = null,
-                            rank = null,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
-                            onClick = { onOpenAlbum(album.id) },
-                        )
-                    }
-                } else {
-                    items(state.tracks, key = { "track-${it.id}" }) { track ->
-                        TrackRow(
-                            track = track,
-                            onPlay = { onPlay(track) },
-                        )
-                    }
-                }
-                if (state.searchMore) {
-                    item(key = "search-more") {
-                        // Compose only builds the footer once the list has been
-                        // scrolled to its end, which is exactly the moment to ask
-                        // for the next page.
-                        LaunchedEffect(state.searchPage, state.searchKind) { onSearchMore() }
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.searchLoadingMore) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text(
-                                    "上滑加载更多",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                } else if (state.tracks.isNotEmpty() || state.albums.isNotEmpty()) {
-                    item(key = "search-end") {
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "没有更多了",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            } else if (isRankingChannel) {
-                if (state.rankings.isNotEmpty()) {
-                    item(key = "ranking-header") {
-                        RankingDiscoveryHeader(
-                            rankings = state.rankings,
-                            selectedKey = state.selectedRankingKey,
-                            total = state.rankingTotal,
-                            onSelectRanking = onSelectRanking,
-                        )
-                    }
-                }
-                itemsIndexed(
-                    state.rankingAlbums,
-                    key = { _, album -> "rank-${state.selectedRankingKey}-${album.id}" },
-                ) { index, album ->
-                    CompactAlbumRow(
-                        album = album,
-                        stats = state.rankingAlbumStats[album.id],
-                        rank = index + 1,
-                        onClick = { onOpenAlbum(album.id) },
+
+        // 3. Body: Search results OR 3-page HorizontalPager (精选 | 分类 | 排行).
+        if (showingSearch) {
+            SearchResultsBody(
+                state = state,
+                bottomInset = bottomInset,
+                onOpenAlbum = onOpenAlbum,
+                onPlay = onPlay,
+                onSearchMore = onSearchMore,
+                onBarsHidden = onBarsHidden,
+            )
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
+            ) { page ->
+                when (page) {
+                    0 -> DiscoverFeaturedTab(
+                        state = state,
+                        bottomInset = bottomInset,
+                        onRefresh = onRefreshHome,
+                        onSelectChannel = onSelectChannel,
+                        onSelectTab = onSelectTab,
+                        onEditChannels = { editingChannels = true },
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenRankingTab = { scope.launch { pagerState.animateScrollToPage(2) } },
+                        onOpenAllAlbums = {
+                            onOpenAlbumBrowser(AlbumBrowserSpec(title = "全部专辑", initialCategoryId = 0))
+                        },
+                        onBarsHidden = onBarsHidden,
                     )
-                }
-                if (state.rankingHasMore) {
-                    item(key = "ranking-more") {
-                        LaunchedEffect(state.rankingPage, state.selectedRankingKey) {
-                            onLoadMoreRanking()
-                        }
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.rankingLoadingMore) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text(
-                                    "上滑加载更多",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                } else if (state.rankingAlbums.isNotEmpty()) {
-                    item(key = "ranking-end") {
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "已显示全部 ${state.rankingAlbums.size} 部上榜专辑",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            } else {
-                if (isRecommend && visibleCategories.isNotEmpty()) {
-                    item(key = "category-header") {
-                        CategoryDiscoveryHeader(
-                            categories = visibleCategories,
-                            selectedCategory = selectedCategory,
-                            selectedSubcategory = state.selectedSubcategory,
-                            sort = state.categorySort,
-                            loading = state.categoryLoading,
-                            onSelectCategory = onSelectCategory,
-                            onSelectSubcategory = onSelectSubcategory,
-                            onSelectSort = onSelectCategorySort,
-                            onOpenAll = { pickingCategory = true },
-                        )
-                    }
-                    val featuredAlbums = state.categoryAlbums.take(6)
-                    val gridAlbums = if (state.categoryAlbums.size > 6) {
-                        state.categoryAlbums.drop(6)
-                    } else {
-                        state.categoryAlbums
-                    }
-                    if (featuredAlbums.isNotEmpty()) {
-                        item(key = "featured-carousel") {
-                            FeaturedCarouselSection(
-                                title = selectedCategory?.name?.let { "${it}精选好书" } ?: "爆款精选",
-                                albums = featuredAlbums,
-                                onOpenAlbum = onOpenAlbum,
-                            )
-                        }
-                    }
-                    val embeddedRankings = state.rankingAlbums.ifEmpty {
-                        state.categoryAlbums.take(5)
-                    }.take(5)
-                    if (embeddedRankings.isNotEmpty()) {
-                        item(key = "embedded-ranking-card") {
-                            EmbeddedRankingCard(
-                                title = "有声书热播榜",
-                                albums = embeddedRankings,
-                                statsMap = if (state.rankingAlbums.isNotEmpty()) {
-                                    state.rankingAlbumStats
-                                } else {
-                                    state.categoryAlbumStats
-                                },
-                                onOpenAlbum = onOpenAlbum,
-                                onOpenFullRanking = { onSelectChannel(RANKING_CHANNEL_ID) },
-                            )
-                        }
-                    }
-                    if (gridAlbums.isNotEmpty()) {
-                        item(key = "grid-section-title") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = state.selectedSubcategory?.let { "$it · 推荐" } ?: "精选推荐",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = scheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SortToggleChip(sort = state.categorySort, onSelectSort = onSelectCategorySort)
-                            }
-                        }
-                    }
-                    val categoryRows = gridAlbums.chunked(3)
-                    itemsIndexed(
-                        categoryRows,
-                        key = { rowIndex, row -> "cat-row-$rowIndex-${row.first().id}" },
-                    ) { _, row ->
-                        CleanAlbumGridRow(
-                            albums = row,
-                            statsMap = state.categoryAlbumStats,
-                            onOpenAlbum = onOpenAlbum,
-                        )
-                    }
-                    if (state.categoryHasMore) {
-                        item(key = "category-more") {
-                            LaunchedEffect(
-                                state.categoryPage,
-                                state.selectedCategoryId,
-                                state.selectedSubcategory,
-                                state.categorySort,
-                            ) { onLoadMoreCategory() }
-                            Box(
-                                Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (state.categoryLoadingMore) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Text(
-                                        "上滑加载更多",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    } else if (state.categoryAlbums.isNotEmpty()) {
-                        item(key = "category-end") {
-                            Box(
-                                Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    "没有更多了",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                } else if (isNovel && novelSubcategories.isNotEmpty()) {
-                    item(key = "novel-category-header") {
-                        NovelCategoryHeader(
-                            subcategories = novelSubcategories,
-                            selectedSubcategory = state.novelSubcategory,
-                            sort = state.novelSort,
-                            loading = state.novelLoading,
-                            onSelectSubcategory = onSelectNovelSubcategory,
-                            onSelectSort = onSelectNovelSort,
-                            onOpenAll = { pickingNovelSub = true },
-                        )
-                    }
-                    if (state.novelSubcategory != null) {
-                        val novelRows = state.novelAlbums.chunked(3)
-                        itemsIndexed(
-                            novelRows,
-                            key = { rowIndex, row -> "novel-row-$rowIndex-${row.first().id}" },
-                        ) { _, row ->
-                            CleanAlbumGridRow(
-                                albums = row,
-                                statsMap = state.novelAlbumStats,
-                                onOpenAlbum = onOpenAlbum,
-                            )
-                        }
-                        if (state.novelHasMore) {
-                            item(key = "novel-more") {
-                                LaunchedEffect(
-                                    state.novelPage,
-                                    state.novelSubcategory,
-                                    state.novelSort,
-                                ) { onLoadMoreNovel() }
-                                Box(
-                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (state.novelLoadingMore) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(22.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Text(
-                                            "上滑加载更多",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (state.novelAlbums.isNotEmpty()) {
-                            item(key = "novel-end") {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        "没有更多了",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
-                            SectionBlock(section, onOpenAlbum)
-                        }
-                    }
-                } else {
-                    itemsIndexed(state.sections, key = { index, section -> "sec-$index-${section.title}" }) { _, section ->
-                        SectionBlock(section, onOpenAlbum)
-                    }
+
+                    1 -> DiscoverCategoryTab(
+                        state = state,
+                        categories = visibleCategories,
+                        bottomInset = bottomInset,
+                        onSelectCategory = onSelectCategory,
+                        onPrefetchCovers = onPrefetchSubcategoryCovers,
+                        onOpenBrowser = onOpenAlbumBrowser,
+                        onRefresh = onRefreshHome,
+                        onBarsHidden = onBarsHidden,
+                    )
+
+                    else -> DiscoverRankingTab(
+                        state = state,
+                        bottomInset = bottomInset,
+                        onSelectCluster = onSelectRankCluster,
+                        onSelectCategory = onSelectRankCategory,
+                        onRefresh = onRefreshRank,
+                        onOpenAlbum = onOpenAlbum,
+                        onBarsHidden = onBarsHidden,
+                    )
                 }
             }
         }
-        }
-    }
-
-    if (pickingNovelSub && novelSubcategories.isNotEmpty()) {
-        NovelSubcategorySheet(
-            subcategories = novelSubcategories,
-            selected = state.novelSubcategory,
-            onSelect = { name ->
-                pickingNovelSub = false
-                onSelectNovelSubcategory(name)
-            },
-            onDismiss = { pickingNovelSub = false },
-        )
-    }
-
-    if (pickingCategory && state.categoryGroups.isNotEmpty()) {
-        CategoryPickerSheet(
-            groups = state.categoryGroups,
-            visible = visibleCategories,
-            hidden = state.hiddenCategories,
-            selectedId = selectedCategory?.id ?: 0,
-            onSelect = { id ->
-                pickingCategory = false
-                onSelectCategory(id)
-            },
-            onMove = onMoveCategory,
-            onHide = onHideCategory,
-            onShow = onShowCategory,
-            onReset = onResetCategories,
-            onDismiss = { pickingCategory = false },
-        )
     }
 
     if (editingChannels) {
@@ -691,13 +311,989 @@ fun HomeScreen(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoverFeaturedTab(
+    state: UiState,
+    bottomInset: Dp,
+    onRefresh: () -> Unit,
+    onSelectChannel: (Int) -> Unit,
+    onSelectTab: (Int) -> Unit,
+    onEditChannels: () -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onOpenRankingTab: () -> Unit,
+    onOpenAllAlbums: () -> Unit,
+    onBarsHidden: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    ScrollHideEffect(listState, onBarsHidden)
+
+    Column(Modifier.fillMaxSize()) {
+        // Channel pill row: 推荐 | 小说 | 相声评书 | 儿童 | 历史… (210ms rounded corner morph).
+        if (state.channels.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(state.channels, key = { it.pageId }) { channel ->
+                    MorphChannelChip(
+                        selected = channel.pageId == state.channelId,
+                        label = channel.title,
+                        onClick = { onSelectChannel(channel.pageId) },
+                        onLongClick = onEditChannels,
+                    )
+                }
+            }
+        }
+        if (state.tabs.size > 1) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(state.tabs, key = { it.tabId }) { tab ->
+                    val active = tab.tabId == state.tabId
+                    val color by animateColorAsState(
+                        targetValue = if (active) scheme.primary else scheme.onSurfaceVariant,
+                        animationSpec = XmMotion.morph(),
+                        label = "subTabColor",
+                    )
+                    Text(
+                        text = tab.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = color,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectTab(tab.tabId) }
+                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+        if (state.homeLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(2.dp)
+                    .clip(CircleShape),
+            )
+        }
+        state.homeError?.let { err ->
+            Surface(
+                color = scheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    err,
+                    color = scheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = state.homeLoading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomInset),
+            ) {
+                if (state.sections.isNotEmpty()) {
+                    state.sections.forEachIndexed { secIndex, section ->
+                        if (section.isRanking) {
+                            item(key = "sec-hdr-$secIndex-${section.title}") {
+                                SectionHeaderRow(
+                                    title = "排行榜 · ${section.title}",
+                                    actionLabel = "完整榜单",
+                                    onAction = onOpenRankingTab,
+                                )
+                            }
+                            itemsIndexed(
+                                section.albums,
+                                key = { idx, album -> "sec-rank-$secIndex-$idx-${album.id}" },
+                            ) { index, album ->
+                                FeaturedRankingCardRow(
+                                    rank = index + 1,
+                                    album = album,
+                                    onClick = { onOpenAlbum(album.id) },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                        } else {
+                            item(key = "sec-hdr-$secIndex-${section.title}") {
+                                SectionHeaderRow(
+                                    title = section.title,
+                                    actionLabel = "全部专辑",
+                                    onAction = onOpenAllAlbums,
+                                )
+                            }
+                            val pairs = section.albums.chunked(2)
+                            itemsIndexed(
+                                pairs,
+                                key = { rowIdx, pair -> "sec-grid-$secIndex-$rowIdx-${pair.first().id}" },
+                            ) { _, pair ->
+                                TwoColumnAlbumRow(
+                                    albums = pair,
+                                    statsMap = section.stats,
+                                    onOpenAlbum = onOpenAlbum,
+                                    modifier = Modifier.padding(bottom = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (state.categoryAlbums.isNotEmpty()) {
+                    item(key = "fallback-hdr") {
+                        SectionHeaderRow(
+                            title = "精彩推荐",
+                            actionLabel = "全部专辑",
+                            onAction = onOpenAllAlbums,
+                        )
+                    }
+                    val pairs = state.categoryAlbums.chunked(2)
+                    itemsIndexed(
+                        pairs,
+                        key = { rowIdx, pair -> "fallback-grid-$rowIdx-${pair.first().id}" },
+                    ) { _, pair ->
+                        TwoColumnAlbumRow(
+                            albums = pair,
+                            statsMap = state.categoryAlbumStats,
+                            onOpenAlbum = onOpenAlbum,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverCategoryTab(
+    state: UiState,
+    categories: List<HomeCategory>,
+    bottomInset: Dp,
+    onSelectCategory: (Int) -> Unit,
+    onPrefetchCovers: (HomeCategory) -> Unit,
+    onOpenBrowser: (AlbumBrowserSpec) -> Unit,
+    onRefresh: () -> Unit,
+    onBarsHidden: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    ScrollHideEffect(listState, onBarsHidden)
+
+    if (categories.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (state.homeLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.4.dp)
+            } else {
+                Text("暂无分类数据", color = scheme.onSurfaceVariant)
+            }
+        }
+        return
+    }
+
+    val selectedIndex = categories.indexOfFirst { it.id == state.selectedCategoryId }.coerceAtLeast(0)
+    val selectedCategory = categories[selectedIndex]
+
+    LaunchedEffect(selectedCategory.id) {
+        onPrefetchCovers(selectedCategory)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        UnderlineTabBar(
+            tabs = remember(categories) { categories.map { it.name } },
+            selectedIndex = selectedIndex,
+            onSelect = { idx -> onSelectCategory(categories[idx].id) },
+            compact = true,
+            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "cat-title-${selectedCategory.id}") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = selectedCategory.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "刷新",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            // "✨ {分类名}精选" featured pill button matching reference recording.
+            item(key = "cat-featured-${selectedCategory.id}") {
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        onOpenBrowser(
+                            AlbumBrowserSpec(
+                                title = selectedCategory.name,
+                                initialCategoryId = selectedCategory.id,
+                                lockedCategory = selectedCategory,
+                                initialSubcategory = null,
+                            ),
+                        )
+                    },
+                    interactionSource = interaction,
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.primaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .expressivePress(interaction, pressedScale = 0.96f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "${selectedCategory.name}精选",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
+            // Subcategory wide cards with representative thumbnail covers.
+            items(selectedCategory.subcategories, key = { "${selectedCategory.id}-${it.id}" }) { sub ->
+                val coverUrl = state.subcategoryCovers["${selectedCategory.id}:${sub.name}"]
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        onOpenBrowser(
+                            AlbumBrowserSpec(
+                                title = sub.name,
+                                initialCategoryId = selectedCategory.id,
+                                lockedCategory = selectedCategory,
+                                initialSubcategory = sub.name,
+                            ),
+                        )
+                    },
+                    interactionSource = interaction,
+                    shape = RoundedCornerShape(18.dp),
+                    color = scheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .expressivePress(interaction, pressedScale = 0.98f),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (coverUrl != null) {
+                            Cover(url = coverUrl, size = 46)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(scheme.primaryContainer.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = sub.name.take(1),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.primary,
+                                )
+                            }
+                        }
+                        Text(
+                            text = sub.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 14.dp),
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoverRankingTab(
+    state: UiState,
+    bottomInset: Dp,
+    onSelectCluster: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onBarsHidden: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    ScrollHideEffect(listState, onBarsHidden)
+
+    val clusters = state.rankClusters
+    val activeCluster = clusters.firstOrNull { it.clusterCode == state.selectedRankClusterCode }
+        ?: clusters.firstOrNull()
+    val categories = activeCluster?.categories.orEmpty()
+    val activeCatIndex = categories.indexOfFirst { it.categoryCode == state.selectedRankCategoryCode }.coerceAtLeast(0)
+    val activeClusterIndex = clusters.indexOfFirst { it.clusterCode == activeCluster?.clusterCode }.coerceAtLeast(0)
+
+    LaunchedEffect(state.selectedRankClusterCode, state.selectedRankCategoryCode) {
+        if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Row 1: Channel dimension (全站 | 有声书 | 相声评书 | 儿童…).
+        if (categories.isNotEmpty()) {
+            UnderlineTabBar(
+                tabs = remember(categories) { categories.map { it.title } },
+                selectedIndex = activeCatIndex,
+                onSelect = { idx -> onSelectCategory(categories[idx].categoryCode) },
+                compact = true,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        // Row 2: Ranking cluster dimension (热播 | 新品 | 畅销 | 口碑…).
+        if (clusters.isNotEmpty()) {
+            UnderlineTabBar(
+                tabs = remember(clusters) { clusters.map { it.shortTitle } },
+                selectedIndex = activeClusterIndex,
+                onSelect = { idx -> onSelectCluster(clusters[idx].clusterCode) },
+                compact = true,
+                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+            )
+        }
+        if (state.clusterRankLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(2.dp)
+                    .clip(CircleShape),
+            )
+        }
+        state.clusterRankError?.let { err ->
+            Surface(
+                color = scheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    err,
+                    color = scheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = state.clusterRankLoading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomInset),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "rank-heading-${activeCluster?.clusterCode}") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = activeCluster?.title ?: "热播榜",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "刷新榜单",
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                itemsIndexed(
+                    state.clusterRankAlbums,
+                    key = { idx, album -> "crank-${state.selectedRankClusterCode}-${state.selectedRankCategoryCode}-$idx-${album.id}" },
+                ) { index, album ->
+                    FullRankingCardRow(
+                        rank = index + 1,
+                        album = album,
+                        stats = state.clusterRankStats[album.id],
+                        onClick = { onOpenAlbum(album.id) },
+                    )
+                }
+                if (state.clusterRankAlbums.isEmpty() && !state.clusterRankLoading && state.clusterRankError == null) {
+                    item(key = "rank-empty") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 56.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("暂无榜单数据", color = scheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultsBody(
+    state: UiState,
+    bottomInset: Dp,
+    onOpenAlbum: (String) -> Unit,
+    onPlay: (Track) -> Unit,
+    onSearchMore: () -> Unit,
+    onBarsHidden: (Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val listState = rememberLazyListState()
+    ScrollHideEffect(listState, onBarsHidden)
+
+    Column(Modifier.fillMaxSize()) {
+        if (state.searching) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(2.dp)
+                    .clip(CircleShape),
+            )
+        }
+        state.searchError?.let { err ->
+            Surface(
+                color = scheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    err,
+                    color = scheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(if (state.searchKind == "album") 12.dp else 4.dp),
+        ) {
+            if (state.searchKind == "album") {
+                val pairs = state.albums.chunked(2)
+                itemsIndexed(pairs, key = { idx, pair -> "search-album-$idx-${pair.first().id}" }) { _, pair ->
+                    TwoColumnAlbumRow(
+                        albums = pair,
+                        statsMap = emptyMap(),
+                        onOpenAlbum = onOpenAlbum,
+                    )
+                }
+            } else {
+                items(state.tracks, key = { "search-track-${it.id}" }) { track ->
+                    TrackRow(track = track, onPlay = { onPlay(track) })
+                }
+            }
+            if (state.searchMore) {
+                item(key = "search-more") {
+                    LaunchedEffect(state.searchPage, state.searchKind) { onSearchMore() }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.searchLoadingMore) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(
+                                "上滑加载更多",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else if (state.tracks.isNotEmpty() || state.albums.isNotEmpty()) {
+                item(key = "search-end") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "没有更多了",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeaderRow(
+    title: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionLabel != null && onAction != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 01..09 rounded low-elevation ranking row inside 精选. */
+@Composable
+private fun FeaturedRankingCardRow(
+    rank: Int,
+    album: Album,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val rankColor = if (rank <= 3) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f)
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = modifier
+            .fillMaxWidth()
+            .expressivePress(interaction, pressedScale = 0.98f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "%02d".format(rank),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = rankColor,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(26.dp),
+            )
+            Cover(
+                url = album.coverUrl,
+                size = 50,
+                modifier = Modifier.sharedAlbumCover(album.id),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (album.artist.isNotEmpty()) {
+                    Text(
+                        text = album.artist,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Full ranking card row inside the 排行 tab (rank + 58dp cover + title + artist + stats). */
+@Composable
+private fun FullRankingCardRow(
+    rank: Int,
+    album: Album,
+    stats: HomeAlbumStats?,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val rankColor = if (rank <= 3) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f)
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .expressivePress(interaction, pressedScale = 0.98f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = rank.toString(),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = rankColor,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(24.dp),
+            )
+            Cover(
+                url = album.coverUrl,
+                size = 58,
+                modifier = Modifier.sharedAlbumCover(album.id),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = album.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (album.artist.isNotEmpty()) {
+                    Text(
+                        text = album.artist,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                val meta = buildList {
+                    stats?.playCount?.takeIf { it > 0 }?.let { add("${count(it)}播放") }
+                    stats?.score?.let { add("%.1f分".format(it)) }
+                    if (album.total > 0) add("${album.total}集")
+                    if (stats?.finished == true) add("完结")
+                }.joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Generous 2-column album grid row shared by 精选, 搜索, and 全部专辑. */
+@Composable
+fun TwoColumnAlbumRow(
+    albums: List<Album>,
+    statsMap: Map<String, HomeAlbumStats>,
+    onOpenAlbum: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        for (album in albums) {
+            TwoColumnAlbumCard(
+                album = album,
+                stats = statsMap[album.id],
+                onClick = { onOpenAlbum(album.id) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (albums.size == 1) {
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun TwoColumnAlbumCard(
+    album: Album,
+    stats: HomeAlbumStats?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val context = LocalContext.current
+    Column(
+        modifier = modifier
+            .expressivePress(interaction, pressedScale = 0.97f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .sharedAlbumCover(album.id)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (album.coverUrl != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(album.coverUrl)
+                        .crossfade(160)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+        }
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+            ),
+            fontWeight = FontWeight.SemiBold,
+            color = scheme.onSurface,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            text = album.artist.ifEmpty { " " },
+            style = MaterialTheme.typography.labelSmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
+        )
+        val leftMeta = buildList {
+            if (album.total > 0) add("${album.total} 集")
+            stats?.playCount?.takeIf { it > 0 }?.let { add("${count(it)} 播放") }
+            if (stats?.finished == true) add("完结")
+        }.joinToString(" · ")
+        if (leftMeta.isNotEmpty() || stats?.score != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = leftMeta,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                stats?.score?.let { score ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(start = 6.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Text(
+                            text = "%.1f".format(score),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Channel chip with 210ms corner morph (12dp -> 18dp) and color transition. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MorphChannelChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val corner by animateDpAsState(
+        targetValue = if (selected) 18.dp else 10.dp,
+        animationSpec = XmMotion.morph(),
+        label = "channelCorner",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else Color.Transparent,
+        animationSpec = XmMotion.morph(),
+        label = "channelBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = XmMotion.morph(),
+        label = "channelFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else scheme.outlineVariant.copy(alpha = 0.65f),
+        animationSpec = XmMotion.morph(),
+        label = "channelBorder",
+    )
+    val shape = RoundedCornerShape(corner)
+    Box(
+        modifier = Modifier
+            .expressivePress(interaction, pressedScale = 0.94f)
+            .clip(shape)
+            .background(bg)
+            .border(0.8.dp, borderColor, shape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
 /** Retracts the floating chrome once the list leaves its first row. */
 @Composable
-private fun ScrollHideEffect(
+fun ScrollHideEffect(
     state: androidx.compose.foundation.lazy.LazyListState,
     onBarsHidden: (Boolean) -> Unit,
 ) {
-    androidx.compose.runtime.LaunchedEffect(state) {
+    LaunchedEffect(state) {
         var anchor = 0
         androidx.compose.runtime.snapshotFlow {
             state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
@@ -727,10 +1323,14 @@ fun CapsuleSearchField(
     onClear: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(22.dp)
     Surface(
-        modifier = modifier.height(38.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+        modifier = modifier
+            .height(44.dp)
+            .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.65f), shape),
+        shape = shape,
+        color = scheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier
@@ -741,10 +1341,10 @@ fun CapsuleSearchField(
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(9.dp))
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
@@ -753,7 +1353,7 @@ fun CapsuleSearchField(
                     Text(
                         placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -762,10 +1362,8 @@ fun CapsuleSearchField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
                     keyboardOptions = KeyboardOptions(
                         imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Done,
                     ),
@@ -784,7 +1382,7 @@ fun CapsuleSearchField(
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "清空",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = scheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -802,21 +1400,30 @@ fun PillChip(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val color = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else scheme.surfaceContainerLow,
+        animationSpec = XmMotion.morph(),
+        label = "pillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = XmMotion.morph(),
+        label = "pillFg",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (selected) 20.dp else 12.dp,
+        animationSpec = XmMotion.morph(),
+        label = "pillCorner",
+    )
+    val shape = RoundedCornerShape(corner)
     val body = @Composable {
         Text(
             text = label,
             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(
@@ -825,25 +1432,25 @@ fun PillChip(
             ),
         )
     }
-    // A plain Surface cannot hold both callbacks, so the long press path swaps
-    // the clickable receiver; without a long press the Surface keeps its own.
-    if (onLongClick == null) {
-        Surface(onClick = onClick, shape = CircleShape, color = color) { body() }
-    } else {
-        Surface(
-            shape = CircleShape,
-            color = color,
-            modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        ) {
-            body()
-        }
-    }
+    val modifier = Modifier
+        .expressivePress(interaction, pressedScale = 0.94f)
+        .clip(shape)
+        .background(bg)
+        .then(
+            if (onLongClick == null) {
+                Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            } else {
+                Modifier.combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+            },
+        )
+    Box(modifier = modifier, contentAlignment = Alignment.Center) { body() }
 }
 
-/**
- * Lets the user reorder and remove header channels. Hidden channels stay in the
- * list so they can be restored without leaving the sheet.
- */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ChannelEditorSheet(
@@ -857,7 +1464,9 @@ private fun ChannelEditorSheet(
 ) {
     AppBottomSheet(onDismissRequest = onDismiss) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -867,7 +1476,7 @@ private fun ChannelEditorSheet(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "用箭头调整顺序，点叉号从顶部移除",
+                    "长按精选页频道胶囊可随时打开",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -877,7 +1486,9 @@ private fun ChannelEditorSheet(
         LazyColumn(Modifier.padding(bottom = 24.dp)) {
             itemsIndexed(visible) { index, channel ->
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
@@ -896,40 +1507,30 @@ private fun ChannelEditorSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp),
                     )
                     IconButton(
                         onClick = { onMove(channel.pageId, -1) },
                         enabled = index > 0,
                         modifier = Modifier.size(34.dp),
                     ) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowUp,
-                            contentDescription = "前移",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "前移", modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = { onMove(channel.pageId, 1) },
                         enabled = index < visible.lastIndex,
                         modifier = Modifier.size(34.dp),
                     ) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowDown,
-                            contentDescription = "后移",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "后移", modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = { onHide(channel.pageId) },
                         enabled = visible.size > 1,
                         modifier = Modifier.size(34.dp),
                     ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "隐藏",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Filled.Close, contentDescription = "隐藏", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -944,7 +1545,9 @@ private fun ChannelEditorSheet(
                 }
                 items(hidden, key = { "hidden-${it.pageId}" }) { channel ->
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -953,7 +1556,9 @@ private fun ChannelEditorSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
                         )
                         TextButton(onClick = { onShow(channel.pageId) }) { Text("恢复") }
                     }
@@ -964,331 +1569,16 @@ private fun ChannelEditorSheet(
 }
 
 @Composable
-private fun SectionBlock(section: HomeSection, onOpenAlbum: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (section.isRanking) "排行榜 · ${section.title}" else section.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
-            if (section.isRanking) {
-                Text(
-                    "共 ${section.albums.size} 部",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (section.isRanking) {
-            Column(Modifier.fillMaxWidth()) {
-                section.albums.forEachIndexed { index, album ->
-                    CompactAlbumRow(
-                        album = album,
-                        stats = section.stats[album.id],
-                        rank = index + 1,
-                        onClick = { onOpenAlbum(album.id) },
-                    )
-                    if (index < section.albums.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        )
-                    }
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxWidth()) {
-                for (row in section.albums.chunked(3)) {
-                    CleanAlbumGridRow(
-                        albums = row,
-                        statsMap = section.stats,
-                        onOpenAlbum = onOpenAlbum,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Borderless 3-column album grid row modeled after clean high-density editorial shelves. */
-@Composable
-private fun CleanAlbumGridRow(
-    albums: List<Album>,
-    statsMap: Map<String, HomeAlbumStats>,
-    onOpenAlbum: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        for (album in albums) {
-            CleanAlbumTile(
-                album = album,
-                stats = statsMap[album.id],
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenAlbum(album.id) },
-            )
-        }
-        repeat(3 - albums.size) {
-            Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun CleanAlbumTile(
-    album: Album,
-    stats: HomeAlbumStats?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(scheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (album.coverUrl != null) {
-                AsyncImage(
-                    model = album.coverUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            stats?.playCount?.let { plays ->
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(10.dp),
-                    )
-                    Text(
-                        count(plays),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-        Text(
-            text = album.title,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-            ),
-            fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
-            minLines = 2,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = album.artist.ifEmpty { if (album.total > 0) "${album.total} 集" else " " },
-            style = MaterialTheme.typography.labelSmall,
-            color = scheme.onSurfaceVariant,
-            minLines = 1,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun AlbumCard(
-    album: Album,
-    stats: HomeAlbumStats?,
-    rank: Int?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val coverSize = if (rank == null) 84 else 68
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        onClick = onClick,
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Box {
-                Cover(album.coverUrl, coverSize)
-                if (rank != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 10.dp))
-                            .background(
-                                if (rank <= 3) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHighest
-                                },
-                            )
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "$rank",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (rank <= 3) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
-                stats?.playCount?.let { plays ->
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.62f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "▶ ${count(plays)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp),
-            ) {
-                Text(
-                    album.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (album.artist.isNotEmpty()) {
-                    Text(
-                        album.artist,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                }
-                if (rank == null && album.intro.isNotEmpty()) {
-                    Text(
-                        album.intro,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    stats?.score?.let { score ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
-                        ) {
-                            Text(
-                                "%.1f 分".format(score),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    if (stats?.finished == true) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ) {
-                            Text(
-                                "完结",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    val details = buildList {
-                        if (album.total > 0) add("${album.total} 集")
-                        if (rank != null) stats?.playCount?.let { add("${count(it)} 播放") }
-                        stats?.subscribeCount?.let { add("${count(it)} 订阅") }
-                    }
-                    if (details.isNotEmpty()) {
-                        Text(
-                            details.joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun Cover(url: String?, size: Int) {
+fun Cover(url: String?, size: Int, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     AsyncImage(
-        model = url,
+        model = ImageRequest.Builder(context)
+            .data(url)
+            .crossfade(160)
+            .build(),
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier = Modifier
+        modifier = modifier
             .size(size.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -1297,13 +1587,16 @@ fun Cover(url: String?, size: Int) {
 
 @Composable
 fun TrackRow(track: Track, onPlay: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onPlay,
+        interactionSource = interaction,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .expressivePress(interaction, pressedScale = 0.98f),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -1366,802 +1659,3 @@ fun count(value: Long): String = when {
 }
 
 fun count(value: Int): String = count(value.toLong())
-
-@Composable
-private fun CategoryDiscoveryHeader(
-    categories: List<HomeCategory>,
-    selectedCategory: HomeCategory?,
-    selectedSubcategory: String?,
-    sort: Int,
-    loading: Boolean,
-    onSelectCategory: (Int) -> Unit,
-    onSelectSubcategory: (String?) -> Unit,
-    onSelectSort: (Int) -> Unit,
-    onOpenAll: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)) {
-        val subcategories = selectedCategory?.subcategories.orEmpty()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Left: borderless clean category selector + horizontal category/subcategory strip.
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Black,
-                                0.88f to Color.Black,
-                                1f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                LazyRow(
-                    contentPadding = PaddingValues(end = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(categories, key = { it.id }) { category ->
-                        InlineFilterTab(
-                            selected = category.id == selectedCategory?.id && selectedSubcategory == null,
-                            label = category.name,
-                            onClick = { onSelectCategory(category.id) },
-                        )
-                    }
-                }
-            }
-            IconButton(
-                onClick = onOpenAll,
-                modifier = Modifier.size(30.dp),
-            ) {
-                Icon(
-                    Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "全部与管理分类",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        if (subcategories.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                item(key = "sub-all") {
-                    InlineFilterTab(
-                        selected = selectedSubcategory == null,
-                        label = "全部",
-                        onClick = { onSelectSubcategory(null) },
-                    )
-                }
-                items(subcategories, key = { it.id }) { sub ->
-                    InlineFilterTab(
-                        selected = selectedSubcategory == sub.name,
-                        label = sub.name,
-                        onClick = { onSelectSubcategory(sub.name) },
-                    )
-                }
-            }
-        }
-        if (loading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
-        }
-    }
-}
-
-/** Left-aligned editorial top tab: bold dark when selected, muted medium when inactive. */
-@Composable
-private fun EditorialTopTab(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Text(
-        text = label,
-        style = if (selected) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        color = if (selected) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.72f),
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-    )
-}
-
-/** Horizontal hero carousel with large rounded covers and soft bottom gradient caption. */
-@Composable
-private fun FeaturedCarouselSection(
-    title: String,
-    albums: List<Album>,
-    onOpenAlbum: (String) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(albums, key = { "hero-${it.id}" }) { album ->
-                Box(
-                    modifier = Modifier
-                        .size(176.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(scheme.surfaceContainerHigh)
-                        .clickable { onOpenAlbum(album.id) },
-                ) {
-                    if (album.coverUrl != null) {
-                        AsyncImage(
-                            model = album.coverUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(36.dp).align(Alignment.Center),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(74.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.76f),
-                                ),
-                            ),
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = album.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (album.artist.isNotEmpty()) {
-                            Text(
-                                text = album.artist,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.82f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 1.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Embedded rounded Top-5 chart card on the Discover feed with direct jump to full rankings. */
-@Composable
-private fun EmbeddedRankingCard(
-    title: String,
-    albums: List<Album>,
-    statsMap: Map<String, HomeAlbumStats>,
-    onOpenAlbum: (String) -> Unit,
-    onOpenFullRanking: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = scheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "完整榜单 >",
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenFullRanking)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = scheme.surfaceContainerLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                albums.forEachIndexed { index, album ->
-                    CompactAlbumRow(
-                        album = album,
-                        stats = statsMap[album.id],
-                        rank = index + 1,
-                        onClick = { onOpenAlbum(album.id) },
-                    )
-                    if (index < albums.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                            thickness = 0.5.dp,
-                            color = scheme.outlineVariant.copy(alpha = 0.35f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineFilterTab(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
-private fun SortToggleChip(
-    sort: Int,
-    onSelectSort: (Int) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onSelectSort(if (sort == 1) 2 else 1) }
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = if (sort == 1) "热门" else "最新",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
-        Icon(
-            Icons.Filled.SwapVert,
-            contentDescription = "切换排序",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(15.dp),
-        )
-    }
-}
-
-@Composable
-private fun RankingDiscoveryHeader(
-    rankings: List<RankingListInfo>,
-    selectedKey: String?,
-    total: Int,
-    onSelectRanking: (String) -> Unit,
-) {
-    val selected = rankings.firstOrNull { it.key == selectedKey } ?: rankings.firstOrNull()
-    val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 6.dp),
-    ) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.90f to Color.Black,
-                            1f to Color.Transparent,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
-        ) {
-            items(rankings, key = { it.key }) { item ->
-                PillChip(
-                    selected = item.key == selected?.key,
-                    label = item.title,
-                    compact = true,
-                    onClick = { onSelectRanking(item.key) },
-                )
-            }
-        }
-        if (selected != null && (selected.subtitle.isNotEmpty() || total > 0)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (selected.subtitle.isNotEmpty()) {
-                    Text(
-                        text = selected.subtitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                if (total > 0) {
-                    Text(
-                        text = "TOP $total",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.primary,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactAlbumRow(
-    album: Album,
-    stats: HomeAlbumStats?,
-    rank: Int? = null,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (rank != null) {
-            val rankColor = when (rank) {
-                1 -> scheme.primary
-                2, 3 -> scheme.primary.copy(alpha = 0.78f)
-                else -> scheme.onSurfaceVariant.copy(alpha = 0.72f)
-            }
-            Text(
-                text = rank.toString(),
-                modifier = Modifier.width(24.dp),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
-                color = rankColor,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(scheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (album.coverUrl != null) {
-                AsyncImage(
-                    model = album.coverUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = album.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val sub = buildList {
-                album.artist.takeIf { it.isNotEmpty() }?.let { add(it) }
-                album.total.takeIf { it > 0 }?.let { add("${it}集") }
-                if (stats?.finished == true) add("完结")
-            }.joinToString(" · ")
-            if (sub.isNotEmpty()) {
-                Text(
-                    text = sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        stats?.playCount?.takeIf { it > 0 }?.let { plays ->
-            Text(
-                text = count(plays),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun CategoryPickerSheet(
-    groups: List<HomeCategoryGroup>,
-    visible: List<HomeCategory>,
-    hidden: List<HomeCategory>,
-    selectedId: Int,
-    onSelect: (Int) -> Unit,
-    onMove: (Int, Int) -> Unit,
-    onHide: (Int) -> Unit,
-    onShow: (Int) -> Unit,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var managing by remember { mutableStateOf(false) }
-    AppBottomSheet(onDismissRequest = onDismiss) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (managing) "管理分类" else "全部分类",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    if (managing) "箭头调整顺序，叉号隐藏，下方点选重新添加"
-                    else "已显示 ${visible.size} 个 · 隐藏 ${hidden.size} 个",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (managing) {
-                TextButton(onClick = onReset) { Text("恢复默认") }
-            }
-            TextButton(onClick = { managing = !managing }) {
-                Text(if (managing) "完成" else "管理")
-            }
-        }
-        if (managing) {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 28.dp),
-            ) {
-                itemsIndexed(visible, key = { _, cat -> "vis-${cat.id}" }) { index, category ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                (index + 1).toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                        Text(
-                            category.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                        )
-                        IconButton(
-                            onClick = { onMove(category.id, -1) },
-                            enabled = index > 0,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowUp,
-                                contentDescription = "前移",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onMove(category.id, 1) },
-                            enabled = index < visible.lastIndex,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "后移",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onHide(category.id) },
-                            enabled = visible.size > 1,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "隐藏",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-                if (hidden.isNotEmpty()) {
-                    item(key = "hidden-header") {
-                        Text(
-                            "已隐藏分类（点选重新添加）",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
-                        )
-                    }
-                    item(key = "hidden-chips") {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            for (cat in hidden) {
-                                PillChip(
-                                    selected = false,
-                                    label = "+ ${cat.name}",
-                                    onClick = { onShow(cat.id) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(groups, key = { it.id }) { group ->
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(
-                            group.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            for (cat in group.categories) {
-                                PillChip(
-                                    selected = cat.id == selectedId,
-                                    label = cat.name,
-                                    onClick = { onSelect(cat.id) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Unused import guard for colours referenced by previews. */
-private val transparent = Color.Transparent
-
-@Composable
-private fun NovelCategoryHeader(
-    subcategories: List<HomeSubcategory>,
-    selectedSubcategory: String?,
-    sort: Int,
-    loading: Boolean,
-    onSelectSubcategory: (String?) -> Unit,
-    onSelectSort: (Int) -> Unit,
-    onOpenAll: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                onClick = onOpenAll,
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = selectedSubcategory ?: "全部题材",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                    )
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "全部题材",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Black,
-                                0.86f to Color.Black,
-                                1f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                LazyRow(
-                    contentPadding = PaddingValues(end = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    item(key = "novel-featured") {
-                        InlineFilterTab(
-                            selected = selectedSubcategory == null,
-                            label = "精选",
-                            onClick = { onSelectSubcategory(null) },
-                        )
-                    }
-                    items(subcategories, key = { it.id }) { sub ->
-                        InlineFilterTab(
-                            selected = selectedSubcategory == sub.name,
-                            label = sub.name,
-                            onClick = { onSelectSubcategory(sub.name) },
-                        )
-                    }
-                }
-            }
-            if (selectedSubcategory != null) {
-                SortToggleChip(sort = sort, onSelectSort = onSelectSort)
-            }
-        }
-        if (loading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp)
-                    .height(2.dp)
-                    .clip(CircleShape),
-            )
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun NovelSubcategorySheet(
-    subcategories: List<HomeSubcategory>,
-    selected: String?,
-    onSelect: (String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AppBottomSheet(onDismissRequest = onDismiss) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "小说全部题材",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "共 ${subcategories.size} 个",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-        ) {
-            item {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PillChip(
-                        selected = selected == null,
-                        label = "精选",
-                        onClick = { onSelect(null) },
-                    )
-                    for (sub in subcategories) {
-                        PillChip(
-                            selected = selected == sub.name,
-                            label = sub.name,
-                            onClick = { onSelect(sub.name) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
