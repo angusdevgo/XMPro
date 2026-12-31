@@ -108,7 +108,80 @@ pub fn parse_timed_json(raw_json: &str) -> Result<Vec<CompactSegment>, String> {
     if segments.is_empty() {
         return Err("empty manuscript".to_string());
     }
-    Ok(segments)
+    Ok(merge_short_segments(segments))
+}
+
+fn ends_with_sentence_break(text: &str) -> bool {
+    let trimmed = text.trim_end();
+    let Some(last) = trimmed.chars().last() else {
+        return false;
+    };
+    matches!(last, '。' | '！' | '？' | '…' | '.' | '!' | '?' | '”' | '」' | '』')
+}
+
+/// Merges short clause-level ASR segments into natural reading paragraphs (~45-95 chars / <=18s)
+/// while preserving all word-level timestamps for smooth karaoke highlighting.
+fn merge_short_segments(raw: Vec<CompactSegment>) -> Vec<CompactSegment> {
+    const MIN_BREAK_CHARS: usize = 45;
+    const MAX_PARA_CHARS: usize = 95;
+    const MAX_PARA_MS: i64 = 18_000;
+    const MAX_GAP_MS: i64 = 2_500;
+
+    let mut out: Vec<CompactSegment> = Vec::with_capacity(raw.len());
+    for seg in raw {
+        let seg_chars = seg.t.chars().count();
+        let can_merge = if let Some(prev) = out.last() {
+            let prev_chars = prev.t.chars().count();
+            let gap = seg.s - prev.e;
+            let combined_dur = seg.e.max(prev.e) - prev.s;
+            let sentence_done = prev_chars >= MIN_BREAK_CHARS && ends_with_sentence_break(&prev.t);
+            !sentence_done
+                && gap < MAX_GAP_MS
+                && prev_chars + seg_chars <= MAX_PARA_CHARS
+                && combined_dur <= MAX_PARA_MS
+        } else {
+            false
+        };
+
+        if can_merge {
+            let prev = out.last_mut().unwrap();
+            // Ensure word list stays continuous even if one of the segments lacked wordPieces.
+            if prev.w.is_empty() && !seg.w.is_empty() {
+                prev.w.push(CompactWord {
+                    w: prev.t.clone(),
+                    s: prev.s,
+                    e: prev.e,
+                });
+            }
+            let need_space = prev
+                .t
+                .chars()
+                .last()
+                .map_or(false, |c| c.is_ascii_alphanumeric())
+                && seg
+                    .t
+                    .chars()
+                    .next()
+                    .map_or(false, |c| c.is_ascii_alphanumeric());
+            if need_space {
+                prev.t.push(' ');
+            }
+            prev.t.push_str(&seg.t);
+            prev.e = prev.e.max(seg.e);
+            if !seg.w.is_empty() {
+                prev.w.extend(seg.w);
+            } else if !prev.w.is_empty() {
+                prev.w.push(CompactWord {
+                    w: seg.t,
+                    s: seg.s,
+                    e: seg.e,
+                });
+            }
+        } else {
+            out.push(seg);
+        }
+    }
+    out
 }
 
 /// Combined single-pass pipeline: HEX decode -> DES/ECB decrypt -> serde_json parse -> compact JSON.
@@ -123,20 +196,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_word_pieces_and_fallback_text() {
+    fn parses_word_pieces_and_merges_short_clauses() {
         let json = r#"[
-            {"start": 1000, "end": 3500, "text": "你好世界", "wordPieces": [
+            {"start": 1000, "end": 3500, "text": "你好世界，", "wordPieces": [
                 {"word": "你好", "start": 1000, "end": 2000},
-                {"word": "世界", "start": 2000, "end": 3500}
+                {"word": "世界，", "start": 2000, "end": 3500}
             ]},
-            {"start": 3600, "end": 4200, "wordPieces": [
-                {"word": "继续", "start": 3600, "end": 4200}
+            {"start": 3600, "end": 5200, "wordPieces": [
+                {"word": "继续播放。", "start": 3600, "end": 5200}
             ]}
         ]"#;
         let segs = parse_timed_json(json).unwrap();
-        assert_eq!(segs.len(), 2);
-        assert_eq!(segs[0].t, "你好世界");
-        assert_eq!(segs[0].w.len(), 2);
-        assert_eq!(segs[1].t, "继续");
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].t, "你好世界，继续播放。");
+        assert_eq!(segs[0].w.len(), 3);
+        assert_eq!(segs[0].s, 1000);
+        assert_eq!(segs[0].e, 5200);
     }
 }

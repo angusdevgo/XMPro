@@ -146,7 +146,57 @@ data class Manuscript(
                 )
             }
             if (segments.isEmpty()) return null
-            return Manuscript(trackId = trackId, isTimed = true, segments = segments)
+            return Manuscript(trackId = trackId, isTimed = true, segments = mergeShortSegments(segments))
+        }
+
+        private fun endsWithSentenceBreak(text: String): Boolean {
+            val last = text.trimEnd().lastOrNull() ?: return false
+            return last in charArrayOf('。', '！', '？', '…', '.', '!', '?', '”', '」', '』')
+        }
+
+        private fun mergeShortSegments(raw: List<ManuscriptSegment>): List<ManuscriptSegment> {
+            val out = ArrayList<ManuscriptSegment>(raw.size)
+            for (seg in raw) {
+                val prev = out.lastOrNull()
+                val canMerge = if (prev != null) {
+                    val gap = seg.startMs - prev.endMs
+                    val combinedDur = maxOf(prev.endMs, seg.endMs) - prev.startMs
+                    val sentenceDone = prev.text.length >= 45 && endsWithSentenceBreak(prev.text)
+                    !sentenceDone &&
+                        gap < 2_500L &&
+                        prev.text.length + seg.text.length <= 95 &&
+                        combinedDur <= 18_000L
+                } else {
+                    false
+                }
+                if (canMerge && prev != null) {
+                    val mergedWords = ArrayList<ManuscriptWord>(prev.words.size + seg.words.size + 2)
+                    if (prev.words.isEmpty() && seg.words.isNotEmpty()) {
+                        mergedWords.add(ManuscriptWord(prev.text, prev.startMs, prev.endMs))
+                    } else {
+                        mergedWords.addAll(prev.words)
+                    }
+                    if (seg.words.isNotEmpty()) {
+                        mergedWords.addAll(seg.words)
+                    } else if (mergedWords.isNotEmpty()) {
+                        mergedWords.add(ManuscriptWord(seg.text, seg.startMs, seg.endMs))
+                    }
+                    val needSpace = prev.text.lastOrNull()?.isLetterOrDigit() == true &&
+                        prev.text.last().code < 128 &&
+                        seg.text.firstOrNull()?.isLetterOrDigit() == true &&
+                        seg.text.first().code < 128
+                    val text = if (needSpace) "${prev.text} ${seg.text}" else prev.text + seg.text
+                    out[out.lastIndex] = ManuscriptSegment(
+                        startMs = prev.startMs,
+                        endMs = maxOf(prev.endMs, seg.endMs),
+                        text = text,
+                        words = mergedWords,
+                    )
+                } else {
+                    out.add(seg)
+                }
+            }
+            return out
         }
 
         fun fromRichHtml(trackId: String, html: String): Manuscript? {
