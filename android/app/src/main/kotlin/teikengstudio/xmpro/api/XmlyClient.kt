@@ -218,7 +218,7 @@ class XmlyClient(
         val docUrlEnc = playpage.optJSONObject("docInfo")?.optString("docUrl")?.trim().orEmpty()
         if (docUrlEnc.isEmpty()) return null
         val cdnUrl = XmlyCrypto.manuscriptUrl(docUrlEnc)
-        val rawBody = http.getRawText(cdnUrl, headers = mapOf("User-Agent" to MAIN_APP_ANDROID_UA)).trim()
+        val rawBody = fetchManuscriptCdnBody(cdnUrl).trim()
         if (rawBody.isEmpty()) return null
         val jsonText = if (rawBody.startsWith("[") || rawBody.startsWith("{")) {
             rawBody
@@ -229,6 +229,34 @@ class XmlyClient(
         if (timed.isEmpty) return null
         synchronized(manuscriptCache) { manuscriptCache[id] = timed }
         return timed
+    }
+
+    /**
+     * Fetches the encrypted AI manuscript payload from CDN.
+     *
+     * `audiopay.ali.xmcdn.com` frequently times out on TLS 443 over domestic ISPs,
+     * while the mirror `audiopay.cos.tx.xmcdn.com` serves the identical signed path
+     * in under 1 second; prefer `cos.tx` first and fall back to the original URL.
+     */
+    private fun fetchManuscriptCdnBody(cdnUrl: String): String {
+        val cdnHeaders = mapOf("User-Agent" to MAIN_APP_ANDROID_UA)
+        val candidates = if (cdnUrl.contains("://audiopay.ali.xmcdn.com/")) {
+            listOf(
+                cdnUrl.replace("://audiopay.ali.xmcdn.com/", "://audiopay.cos.tx.xmcdn.com/"),
+                cdnUrl,
+            )
+        } else {
+            listOf(cdnUrl)
+        }
+        var lastError: Exception? = null
+        for (target in candidates) {
+            try {
+                return http.getRawText(target, headers = cdnHeaders)
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw lastError ?: XmlyException("network", "文稿下载超时，请重试")
     }
 
     /**

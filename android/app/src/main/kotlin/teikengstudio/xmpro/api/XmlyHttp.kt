@@ -160,9 +160,14 @@ class XmlyHttp(
         maxBytes: Int = 8 * 1024 * 1024,
     ): String {
         val startedAt = System.currentTimeMillis()
-        val builder = Request.Builder().url(url.toHttpUrl())
+        val normalizedUrl = if (url.startsWith("http://")) {
+            url.replaceFirst("http://", "https://")
+        } else {
+            url
+        }
+        val builder = Request.Builder().url(normalizedUrl.toHttpUrl())
         headers.forEach { (key, value) -> builder.header(key, value) }
-        client.newCall(builder.build()).execute().use { response ->
+        streamClient.newCall(builder.build()).execute().use { response ->
             val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
             teikengstudio.xmpro.data.AppLogger.http("GET", response.request.url.encodedPath, response.code, elapsed)
             if (!response.isSuccessful) {
