@@ -436,6 +436,8 @@ fun PlayerSheet(
                                     manuscript = state.manuscript?.takeIf { it.trackId == track?.number },
                                     loading = state.manuscriptLoading,
                                     error = state.manuscriptError,
+                                    isPlaying = state.isPlaying,
+                                    speed = state.speed,
                                     positionMs = positionMs,
                                     onSeek = onSeek,
                                     onRefresh = onRefreshManuscript,

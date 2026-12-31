@@ -3,6 +3,7 @@ package teikengstudio.xmpro.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,8 +11,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import teikengstudio.xmpro.model.Manuscript
@@ -54,13 +59,16 @@ import teikengstudio.xmpro.model.ManuscriptSegment
 
 /**
  * Inline AI speech-to-text manuscript panel revealed by swiping left on the player artwork.
- * Supports real-time word-level highlighting, auto-follow scrolling, and tap-to-seek.
+ * Supports smooth 80ms-interpolated word-level karaoke highlighting, real-time auto-follow
+ * scrolling (pausing only on real user drags), and tap-to-seek.
  */
 @Composable
 fun InlineManuscriptPanel(
     manuscript: Manuscript?,
     loading: Boolean,
     error: String?,
+    isPlaying: Boolean,
+    speed: Float,
     positionMs: StateFlow<Long>,
     onSeek: (Long) -> Unit,
     onRefresh: () -> Unit,
@@ -68,24 +76,48 @@ fun InlineManuscriptPanel(
     modifier: Modifier = Modifier,
 ) {
     val livePos by positionMs.collectAsState()
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    var autoFollow by remember { mutableStateOf(true) }
-
-    val activeIndex = remember(manuscript, livePos) {
-        if (manuscript?.isTimed == true) manuscript.activeSegmentIndex(livePos) else -1
+    var smoothPos by remember { mutableLongStateOf(livePos) }
+    LaunchedEffect(livePos) {
+        smoothPos = livePos
+    }
+    LaunchedEffect(isPlaying, speed, livePos, manuscript) {
+        if (!isPlaying || manuscript?.isTimed != true) return@LaunchedEffect
+        val anchorPos = livePos
+        val anchorTime = System.currentTimeMillis()
+        val rate = speed.coerceIn(0.5f, 3f)
+        while (true) {
+            delay(80L)
+            val elapsed = ((System.currentTimeMillis() - anchorTime) * rate).toLong().coerceAtMost(650L)
+            smoothPos = anchorPos + elapsed
+        }
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && autoFollow) {
+    val listState = rememberLazyListState()
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var autoFollow by remember(manuscript?.trackId) { mutableStateOf(true) }
+    var initialSnapped by remember(manuscript?.trackId) { mutableStateOf(false) }
+
+    val activeIndex = remember(manuscript, smoothPos) {
+        if (manuscript?.isTimed == true) manuscript.activeSegmentIndex(smoothPos) else -1
+    }
+
+    // Pause auto-scroll ONLY when the user physically drags the list (never on programmatic scroll).
+    LaunchedEffect(isUserDragging) {
+        if (isUserDragging && autoFollow) {
             autoFollow = false
         }
     }
 
-    LaunchedEffect(activeIndex, autoFollow) {
-        if (autoFollow && activeIndex >= 0 && manuscript?.isTimed == true) {
-            val target = (activeIndex - 2).coerceAtLeast(0)
+    // Keep the active sentence centered/visible in real time as playback advances.
+    LaunchedEffect(manuscript?.trackId, activeIndex, autoFollow) {
+        if (!autoFollow || activeIndex < 0 || manuscript?.isTimed != true) return@LaunchedEffect
+        val target = (activeIndex - 1).coerceAtLeast(0)
+        if (!initialSnapped) {
+            initialSnapped = true
+            runCatching { listState.scrollToItem(target) }
+        } else {
             runCatching { listState.animateScrollToItem(target) }
         }
     }
@@ -139,7 +171,7 @@ fun InlineManuscriptPanel(
                         autoFollow = true
                         scope.launch {
                             runCatching {
-                                listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                                listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
                             }
                         }
                     },
@@ -251,7 +283,7 @@ fun InlineManuscriptPanel(
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(
@@ -262,7 +294,7 @@ fun InlineManuscriptPanel(
                         TimedSegmentRow(
                             segment = segment,
                             isActive = isActive,
-                            positionMs = if (isActive) livePos else -1L,
+                            positionMs = if (isActive) smoothPos else -1L,
                             onClick = {
                                 autoFollow = true
                                 onSeek(segment.startMs)
@@ -283,13 +315,20 @@ private fun TimedSegmentRow(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bg = if (isActive) scheme.primaryContainer.copy(alpha = 0.45f) else scheme.surface.copy(alpha = 0f)
-    val baseColor = if (isActive) scheme.onSurface else scheme.onSurfaceVariant
-    val activeWordColor = scheme.primary
+    val bg = if (isActive) scheme.primaryContainer.copy(alpha = 0.58f) else scheme.surface.copy(alpha = 0f)
+    val inactiveColor = scheme.onSurfaceVariant.copy(alpha = 0.68f)
+    val spokenColor = scheme.primary
+    val unspokenColor = scheme.onSurface.copy(alpha = 0.48f)
 
-    val styledText = remember(segment, isActive, positionMs, baseColor, activeWordColor) {
-        if (!isActive || segment.words.isEmpty()) {
+    val styledText = remember(segment, isActive, positionMs, spokenColor, unspokenColor, inactiveColor) {
+        if (!isActive) {
             AnnotatedString(segment.text)
+        } else if (segment.words.isEmpty()) {
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = spokenColor, fontWeight = FontWeight.SemiBold)) {
+                    append(segment.text)
+                }
+            }
         } else {
             buildAnnotatedString {
                 for (piece in segment.words) {
@@ -297,12 +336,12 @@ private fun TimedSegmentRow(
                     val current = positionMs in piece.startMs..piece.endMs
                     withStyle(
                         SpanStyle(
-                            color = when {
-                                current -> activeWordColor
-                                spoken -> scheme.onSurface
-                                else -> scheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            color = if (spoken) spokenColor else unspokenColor,
+                            fontWeight = when {
+                                current -> FontWeight.Bold
+                                spoken -> FontWeight.SemiBold
+                                else -> FontWeight.Normal
                             },
-                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                         ),
                     ) {
                         append(piece.word)
@@ -315,24 +354,34 @@ private fun TimedSegmentRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
+            )
+        }
         Text(
             text = formatDuration(segment.startMs / 1000.0),
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = if (isActive) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isActive) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.padding(top = 2.dp),
         )
         Text(
             text = styledText,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp, lineHeight = 22.sp),
-            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-            color = baseColor,
+            color = if (isActive) scheme.onSurface else inactiveColor,
             modifier = Modifier.weight(1f),
         )
     }
