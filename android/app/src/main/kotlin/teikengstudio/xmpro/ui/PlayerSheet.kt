@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -202,6 +203,14 @@ fun PlayerSheet(
     onRetryComments: () -> Unit = {},
     onSelectCommentsScope: (String) -> Unit = {},
     onSelectCommentsHot: (Boolean) -> Unit = {},
+    onToggleCommentReplies: (String) -> Unit = {},
+    onLoadMoreCommentReplies: (String) -> Unit = {},
+    onPostComment: (String, String?) -> Unit = { _, _ -> },
+    onDeleteComment: (String) -> Unit = {},
+    onOpenManuscript: () -> Unit = {},
+    onCloseManuscript: () -> Unit = {},
+    onRefreshManuscript: () -> Unit = {},
+    onManuscriptCopied: () -> Unit = {},
 ) {
     val track = state.playing
     var queueOpen by remember { mutableStateOf(false) }
@@ -535,14 +544,14 @@ fun PlayerSheet(
                             }
                         }
 
-                        // 4 MD3 tonal quick-action pills: Skip trim · Danmaku · Comments · Bookmark.
+                        // 5 MD3 tonal quick-action pills: Skip trim · Manuscript · Danmaku · Comments · Bookmark.
                         val effectiveSkipActive = (state.albumOverride?.skipEnabled ?: state.skipTrimEnabled) &&
                             !state.episodeSkipDisabled
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(top = 14.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PlayerQuickActionPill(
@@ -551,6 +560,13 @@ fun PlayerSheet(
                                 active = effectiveSkipActive,
                                 enabled = track != null,
                                 onClick = { trimOpen = true },
+                            )
+                            PlayerQuickActionPill(
+                                label = "文稿",
+                                icon = Icons.Filled.Description,
+                                active = state.manuscriptOpen || state.manuscript?.isTimed == true,
+                                enabled = track != null,
+                                onClick = onOpenManuscript,
                             )
                             PlayerQuickActionPill(
                                 label = "弹幕",
@@ -1028,6 +1044,7 @@ fun PlayerSheet(
     }
 
     if (commentsOpen) {
+        val myUid = state.accounts.firstOrNull { it.active }?.uid.orEmpty()
         CommentsSheet(
             total = commentsTotal,
             comments = comments,
@@ -1042,6 +1059,29 @@ fun PlayerSheet(
             onSelectScope = onSelectCommentsScope,
             hot = commentsHot,
             onSelectHot = onSelectCommentsHot,
+            repliesMap = state.commentReplies,
+            onToggleReplies = onToggleCommentReplies,
+            onLoadMoreReplies = onLoadMoreCommentReplies,
+            canPost = track != null,
+            signedIn = state.signedIn,
+            myUid = myUid,
+            submitting = state.commentSubmitting,
+            onPostComment = onPostComment,
+            onDeleteComment = onDeleteComment,
+        )
+    }
+
+    if (state.manuscriptOpen) {
+        ManuscriptSheet(
+            title = track?.title.orEmpty(),
+            manuscript = state.manuscript,
+            loading = state.manuscriptLoading,
+            error = state.manuscriptError,
+            positionMs = positionMs,
+            onSeek = onSeek,
+            onRefresh = onRefreshManuscript,
+            onCopied = onManuscriptCopied,
+            onDismiss = onCloseManuscript,
         )
     }
 

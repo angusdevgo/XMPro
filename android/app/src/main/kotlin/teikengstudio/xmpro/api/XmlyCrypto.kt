@@ -17,6 +17,8 @@ import teikengstudio.xmpro.model.XmlyException
 object XmlyCrypto {
     private val playKeyBytes = hex("bf56792c145e706d1dd26c04feba6a8c")
     private val durationKeyBytes = "jkq1hsksjxg4mf2y".toByteArray(Charsets.US_ASCII)
+    private val manuscriptUrlKeyBytes = hex("5776f21b9e9911388aacfe448068f16a")
+    private val manuscriptTextKeyBytes = "xmly&asr".toByteArray(Charsets.US_ASCII)
     private val ticketMaterial = hex("b0b1a8ac34e66efa95c7f4157cf8b6ba33dfc2075e41fb964f2e12dcaa")
     private const val ACTIVITY_MATERIAL = "q35435432sadks2i3546p2ndkcaqiwurhqfebt4kn"
 
@@ -56,6 +58,33 @@ object XmlyCrypto {
             return cipher(Cipher.DECRYPT_MODE, key).doFinal(bytes).toString(Charsets.UTF_8)
         } catch (_: Exception) {
             throw XmlyException("invalid_encoding", "喜马拉雅播放协议解码失败，可能需要更新客户端协议")
+        }
+    }
+
+    /** Decrypts `playpage.docInfo.docUrl` into the signed CDN URL. */
+    fun manuscriptUrl(encrypted: String): String {
+        val url = decrypt(encrypted, manuscriptUrlKeyBytes).trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            throw XmlyException("invalid_manuscript_url", "AI 文稿地址格式无效")
+        }
+        return url
+    }
+
+    /** Decrypts the hex-encoded DES/ECB AI manuscript payload returned by CDN. */
+    fun manuscriptText(hexCipher: String): String {
+        try {
+            val clean = hexCipher.trim()
+            if (clean.isEmpty() || clean.length % 2 != 0 || clean.length > 16 * 1024 * 1024) {
+                throw IllegalArgumentException("invalid hex length")
+            }
+            val raw = hex(clean)
+            if (raw.isEmpty() || raw.size % 8 != 0) throw IllegalArgumentException("invalid block size")
+            val des = Cipher.getInstance("DES/ECB/PKCS5Padding").apply {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(manuscriptTextKeyBytes, "DES"))
+            }
+            return des.doFinal(raw).toString(Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw XmlyException("invalid_manuscript_body", "AI 文稿正文解码失败")
         }
     }
 

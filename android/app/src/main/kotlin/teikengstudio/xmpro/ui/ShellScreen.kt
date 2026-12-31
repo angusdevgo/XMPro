@@ -606,11 +606,20 @@ fun ShellScreen(
                                 onRetryComments = viewModel::retryComments,
                                 onSelectCommentsScope = viewModel::setCommentsScope,
                                 onSelectCommentsHot = viewModel::setCommentsHot,
+                                onToggleCommentReplies = viewModel::toggleCommentReplies,
+                                onLoadMoreCommentReplies = viewModel::loadMoreCommentReplies,
+                                onPostComment = viewModel::postTrackComment,
+                                onDeleteComment = viewModel::deleteTrackComment,
+                                onOpenManuscript = viewModel::openManuscript,
+                                onCloseManuscript = viewModel::closeManuscript,
+                                onRefreshManuscript = viewModel::refreshManuscript,
+                                onManuscriptCopied = { viewModel.notifyMessage("已复制文稿全文") },
                             )
                         }
                     }
 
                     if (!playerOpen && state.commentsOpen) {
+                        val myUid = state.accounts.firstOrNull { it.active }?.uid.orEmpty()
                         CommentsSheet(
                             total = state.commentsTotal,
                             comments = state.comments,
@@ -624,6 +633,15 @@ fun ShellScreen(
                             canSwitchScope = false,
                             hot = state.commentsHot,
                             onSelectHot = viewModel::setCommentsHot,
+                            repliesMap = state.commentReplies,
+                            onToggleReplies = viewModel::toggleCommentReplies,
+                            onLoadMoreReplies = viewModel::loadMoreCommentReplies,
+                            canPost = false,
+                            signedIn = state.signedIn,
+                            myUid = myUid,
+                            submitting = state.commentSubmitting,
+                            onPostComment = viewModel::postTrackComment,
+                            onDeleteComment = viewModel::deleteTrackComment,
                         )
                     }
 

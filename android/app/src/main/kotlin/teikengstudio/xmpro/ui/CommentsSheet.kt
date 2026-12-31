@@ -1,6 +1,7 @@
 package teikengstudio.xmpro.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,13 +19,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,8 +75,20 @@ fun CommentsSheet(
     onSelectScope: (String) -> Unit = {},
     hot: Boolean = true,
     onSelectHot: (Boolean) -> Unit = {},
+    repliesMap: Map<String, teikengstudio.xmpro.model.CommentRepliesState> = emptyMap(),
+    onToggleReplies: (String) -> Unit = {},
+    onLoadMoreReplies: (String) -> Unit = {},
+    canPost: Boolean = false,
+    signedIn: Boolean = false,
+    myUid: String = "",
+    submitting: Boolean = false,
+    onPostComment: (content: String, parentId: String?) -> Unit = { _, _ -> },
+    onDeleteComment: (String) -> Unit = {},
 ) {
     val state = rememberLazyListState()
+    var draft by remember { mutableStateOf("") }
+    var replyTarget by remember(scope) { mutableStateOf<Comment?>(null) }
+    var deleteCandidate by remember { mutableStateOf<Comment?>(null) }
 
     // Ask for the next page as soon as the last comment becomes visible.
     LaunchedEffect(comments.size, hasMore, loading) {
@@ -81,139 +104,270 @@ fun CommentsSheet(
     ) {
         val isAlbum = scope == "album"
         val heading = if (isAlbum) "全书评论" else "评论"
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Text(
-                if (total > 0) "$heading · $total 条" else heading,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            if (loading) {
-                Text(
-                    "加载中",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (canSwitchScope || isAlbum) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (canSwitchScope) {
-                    PillChip(
-                        selected = !isAlbum,
-                        label = "本集",
-                        compact = true,
-                        onClick = { onSelectScope("track") },
-                    )
-                    PillChip(
-                        selected = isAlbum,
-                        label = "全书",
-                        compact = true,
-                        onClick = { onSelectScope("album") },
-                    )
-                }
+                Text(
+                    if (total > 0) "$heading · $total 条" else heading,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Spacer(Modifier.weight(1f))
-                if (isAlbum) {
-                    PillChip(
-                        selected = hot,
-                        label = "热门",
-                        compact = true,
-                        onClick = { onSelectHot(true) },
-                    )
-                    PillChip(
-                        selected = !hot,
-                        label = "最新",
-                        compact = true,
-                        onClick = { onSelectHot(false) },
+                if (loading) {
+                    Text(
+                        "加载中",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        }
 
-        if (loading && comments.isEmpty()) {
-            XmLoadingBanner(modifier = Modifier.padding(vertical = 8.dp))
-        }
-
-        if (error != null && comments.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "评论暂时打不开",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    error,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                TextButton(onClick = onRetry, modifier = Modifier.padding(top = 4.dp)) {
-                    Text("重试")
+            if (canSwitchScope || isAlbum) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canSwitchScope) {
+                        PillChip(
+                            selected = !isAlbum,
+                            label = "本集",
+                            compact = true,
+                            onClick = { onSelectScope("track") },
+                        )
+                        PillChip(
+                            selected = isAlbum,
+                            label = "全书",
+                            compact = true,
+                            onClick = { onSelectScope("album") },
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (isAlbum) {
+                        PillChip(
+                            selected = hot,
+                            label = "热门",
+                            compact = true,
+                            onClick = { onSelectHot(true) },
+                        )
+                        PillChip(
+                            selected = !hot,
+                            label = "最新",
+                            compact = true,
+                            onClick = { onSelectHot(false) },
+                        )
+                    }
                 }
             }
-        }
 
-        if (!loading && error == null && comments.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            if (loading && comments.isEmpty()) {
+                XmLoadingBanner(modifier = Modifier.padding(vertical = 8.dp))
+            }
+
+            if (error != null && comments.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "评论暂时打不开",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    TextButton(onClick = onRetry, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("重试")
+                    }
+                }
+            }
+
+            if (!loading && error == null && comments.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        Icons.Filled.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        "还没有人评论",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+
+            LazyColumn(
+                state = state,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+                modifier = Modifier.weight(1f, fill = false),
             ) {
-                Icon(
-                    Icons.Filled.ChatBubbleOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(32.dp),
-                )
-                Text(
-                    "还没有人评论",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
+                itemsIndexed(comments, key = { index, item -> if (item.id.isEmpty()) "i$index" else item.id }) { _, item ->
+                    val canDelete = !isAlbum && signedIn && myUid.isNotEmpty() && item.uid == myUid && item.id.isNotEmpty()
+                    CommentRow(
+                        comment = item,
+                        repliesState = repliesMap[item.id],
+                        canReply = canPost && !isAlbum && item.id.isNotEmpty(),
+                        canDelete = canDelete,
+                        onToggleReplies = { onToggleReplies(item.id) },
+                        onLoadMoreReplies = { onLoadMoreReplies(item.id) },
+                        onReply = { replyTarget = item },
+                        onDelete = { deleteCandidate = item },
+                    )
+                }
+                if (hasMore && comments.isNotEmpty()) {
+                    item(key = "more") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (loading) "加载中…" else "上滑加载更多",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
-        }
 
-        LazyColumn(
-            state = state,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
-            itemsIndexed(comments, key = { index, item -> if (item.id.isEmpty()) "i$index" else item.id }) { _, item ->
-                CommentRow(item)
-            }
-            if (hasMore && comments.isNotEmpty()) {
-                item(key = "more") {
-                    Box(
-                        Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
+            if (canPost && !isAlbum) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                )
+                replyTarget?.let { target ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (loading) "加载中…" else "上滑加载更多",
+                            "回复 @${target.nickname.ifBlank { "听友" }}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { replyTarget = null },
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "取消回复",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { if (it.length <= 500) draft = it },
+                        placeholder = {
+                            Text(
+                                when {
+                                    !signedIn -> "登录后发表评论"
+                                    replyTarget != null -> "回复 @${replyTarget!!.nickname.ifBlank { "听友" }}…"
+                                    else -> "说点什么…"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                        enabled = signedIn && !submitting,
+                        singleLine = true,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            val text = draft.trim()
+                            if (text.isNotEmpty()) {
+                                val pid = replyTarget?.id
+                                onPostComment(text, pid)
+                                draft = ""
+                                replyTarget = null
+                            }
+                        },
+                        enabled = signedIn && !submitting && draft.isNotBlank(),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "发送评论",
+                            tint = if (signedIn && draft.isNotBlank() && !submitting) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
                         )
                     }
                 }
             }
         }
     }
+
+    deleteCandidate?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("删除评论") },
+            text = { Text("确认删除这条评论吗？删除后不可恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val id = target.id
+                        deleteCandidate = null
+                        onDeleteComment(id)
+                    },
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun CommentRow(comment: Comment) {
+private fun CommentRow(
+    comment: Comment,
+    repliesState: teikengstudio.xmpro.model.CommentRepliesState?,
+    canReply: Boolean,
+    canDelete: Boolean,
+    onToggleReplies: () -> Unit,
+    onLoadMoreReplies: () -> Unit,
+    onReply: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val expanded = repliesState?.expanded == true
+    val replyTotal = maxOf(comment.replyCount, repliesState?.total ?: 0, comment.replies.size)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Avatar(comment.avatarUrl, 34)
         Spacer(Modifier.width(10.dp))
@@ -244,50 +398,170 @@ private fun CommentRow(comment: Comment) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (comment.likes > 0) {
-                    Icon(
-                        Icons.Filled.FavoriteBorder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.FavoriteBorder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            "${comment.likes}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (replyTotal > 0 && comment.id.isNotEmpty()) {
                     Text(
-                        "${comment.likes}",
+                        if (expanded) "收起回复" else "查看 $replyTotal 条回复",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onToggleReplies)
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                     )
                 }
-                if (comment.replyCount > 0) {
+                if (canReply) {
                     Text(
-                        "· ${comment.replyCount} 条回复",
+                        "回复",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onReply)
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                     )
+                }
+                Spacer(Modifier.weight(1f))
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = "删除评论",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
-            comment.replies.firstOrNull()?.let { reply ->
+
+            if (expanded && repliesState != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                        Text(
-                            reply.nickname.ifBlank { "听友" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            reply.content,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repliesState.items.forEach { reply ->
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        reply.nickname.ifBlank { "听友" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (reply.replyToNickname.isNotEmpty()) {
+                                        Text(
+                                            " 回复 @${reply.replyToNickname}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    if (reply.hasTime) {
+                                        Text(
+                                            " · ${reply.createdAt}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    reply.content,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+                        if (repliesState.loading) {
+                            Text(
+                                "加载回复中…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (repliesState.error != null) {
+                            Text(
+                                "加载失败：${repliesState.error}（点击重试）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.clickable(onClick = onToggleReplies),
+                            )
+                        } else if (repliesState.hasMore) {
+                            Text(
+                                "展开更多回复",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onLoadMoreReplies)
+                                    .padding(vertical = 2.dp),
+                            )
+                        } else if (repliesState.items.isEmpty()) {
+                            Text(
+                                "暂无回复",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                comment.replies.firstOrNull()?.let { reply ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clickable(enabled = comment.id.isNotEmpty(), onClick = onToggleReplies),
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(
+                                reply.nickname.ifBlank { "听友" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                reply.content,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                 }
             }

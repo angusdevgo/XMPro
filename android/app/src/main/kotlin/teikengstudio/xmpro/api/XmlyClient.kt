@@ -49,6 +49,11 @@ class XmlyClient(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ResolvedAudio, Long>>?): Boolean =
             size > 128
     }
+    private val manuscriptCache = object : LinkedHashMap<String, teikengstudio.xmpro.model.Manuscript>() {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, teikengstudio.xmpro.model.Manuscript>?,
+        ): Boolean = size > 24
+    }
     @Volatile
     private var cachedQuota: Pair<Quota, Instant>? = null
 
@@ -170,6 +175,70 @@ class XmlyClient(
             recommendTailMs = recTailMs,
             hasRecommend = hasRecommend,
         )
+    }
+
+    /**
+     * Fetches the AI timed manuscript (or rich-text intro fallback) for [trackNumber].
+     *
+     * 1. Queries `mobile-playpage/playpage/tabs/v2/{id}/ts-{ts}` for `playpage.docInfo.docUrl`.
+     * 2. Decrypts `docUrl` (AES/ECB) -> downloads CDN payload -> decrypts hex body (DES/ECB) -> timed JSON.
+     * 3. Falls back to `mobile-track/richIntro` if no timed AI manuscript is available.
+     */
+    fun fetchManuscript(trackNumber: String, forceRefresh: Boolean = false): teikengstudio.xmpro.model.Manuscript? {
+        val id = xmlyIdentifier(trackNumber)
+        if (!forceRefresh) {
+            synchronized(manuscriptCache) { manuscriptCache[id] }?.let { return it }
+        }
+        val cookie = mainAppCookie() ?: ANONYMOUS_MAIN_APP_COOKIE
+        val headers = mapOf(
+            "User-Agent" to MAIN_APP_ANDROID_UA,
+            "Cookie" to cookie,
+        )
+        // 1. Try timed AI manuscript from playpage tabs v2.
+        val timed = runCatching {
+            val ts = ServerClock.now()
+            val payload = http.get(
+                mobile,
+                "/mobile-playpage/playpage/tabs/v2/$id/ts-$ts",
+                query = mapOf("device" to "android", "trackId" to id),
+                headers = headers,
+            )
+            val playpage = payload.optJSONObject("data")?.optJSONObject("playpage") ?: return@runCatching null
+            val docUrlEnc = playpage.optJSONObject("docInfo")?.optString("docUrl")?.trim().orEmpty()
+            if (docUrlEnc.isEmpty()) return@runCatching null
+            val cdnUrl = XmlyCrypto.manuscriptUrl(docUrlEnc)
+            val rawBody = http.getRawText(cdnUrl, headers = mapOf("User-Agent" to MAIN_APP_ANDROID_UA)).trim()
+            if (rawBody.isEmpty()) return@runCatching null
+            val jsonText = if (rawBody.startsWith("[") || rawBody.startsWith("{")) {
+                rawBody
+            } else {
+                XmlyCrypto.manuscriptText(rawBody)
+            }
+            teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, jsonText)
+        }.getOrNull()
+        if (timed != null && !timed.isEmpty) {
+            synchronized(manuscriptCache) { manuscriptCache[id] = timed }
+            return timed
+        }
+
+        // 2. Fallback to track rich intro HTML.
+        val plain = runCatching {
+            val payload = http.get(
+                mobile,
+                "/mobile-track/richIntro",
+                query = mapOf("trackId" to id, "device" to "android"),
+                headers = headers,
+            )
+            val html = payload.optString("richIntro").takeIf { it.isNotBlank() }
+                ?: payload.optString("albumRichIntro").takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            teikengstudio.xmpro.model.Manuscript.fromRichHtml(id, html)
+        }.getOrNull()
+        if (plain != null && !plain.isEmpty) {
+            synchronized(manuscriptCache) { manuscriptCache[id] = plain }
+            return plain
+        }
+        return null
     }
 
     /**
@@ -571,6 +640,153 @@ class XmlyClient(
         )
     }
 
+    /** Paginated replies under a single track comment (`/revision/comment/queryReplies`). */
+    fun trackCommentReplies(
+        trackNumber: String,
+        commentId: String,
+        page: Int = 1,
+        pageSize: Int = 15,
+    ): CommentPage {
+        val tid = xmlyIdentifier(trackNumber)
+        val cid = xmlyIdentifier(commentId)
+        val size = pageSize.coerceIn(1, MAX_COMMENT_PAGE_SIZE)
+        paging(page, size, MAX_COMMENT_PAGE_SIZE)
+        val payload = request(
+            method = "GET",
+            origin = searchOrigin,
+            path = "/revision/comment/queryReplies",
+            query = mapOf(
+                "trackId" to tid,
+                "commentId" to cid,
+                "page" to page.toString(),
+                "pageSize" to size.toString(),
+            ),
+            account = false,
+            readOnly = true,
+        )
+        val data = payload.optJSONObject("data") ?: org.json.JSONObject()
+        val list = data.optJSONArray("replies") ?: org.json.JSONArray()
+        val replies = ArrayList<Comment>(list.length())
+        for (index in 0 until list.length()) {
+            commentFromApi(list.optJSONObject(index))?.let { replies.add(it) }
+        }
+        return CommentPage(
+            comments = replies,
+            page = data.optInt("currentPage", page).coerceAtLeast(1),
+            totalPages = data.optInt("totalPage", 0),
+            total = data.optInt("totalComment", replies.size),
+        )
+    }
+
+    /** Paginated replies under an album ("全书") review (`/album-comment-mobile/ipad/album/comment/reply/list/query/{ts}`). */
+    fun albumCommentReplies(
+        albumId: String,
+        commentId: String,
+        page: Int = 1,
+        pageSize: Int = 15,
+    ): CommentPage {
+        val aid = xmlyIdentifier(albumId)
+        val cid = xmlyIdentifier(commentId)
+        val size = pageSize.coerceIn(1, MAX_COMMENT_PAGE_SIZE)
+        paging(page, size, MAX_COMMENT_PAGE_SIZE)
+        val ts = ServerClock.now()
+        val cookie = mainAppCookie() ?: ANONYMOUS_MAIN_APP_COOKIE
+        val payload = http.get(
+            mobile,
+            "/album-comment-mobile/ipad/album/comment/reply/list/query/$ts",
+            query = mapOf(
+                "albumId" to aid,
+                "commentId" to cid,
+                "pageId" to page.toString(),
+                "pageSize" to size.toString(),
+            ),
+            headers = mapOf(
+                "User-Agent" to MAIN_APP_UA,
+                "Cookie" to cookie,
+            ),
+        )
+        val data = payload.optJSONObject("data") ?: org.json.JSONObject()
+        val node = data.optJSONObject("commentReplys") ?: org.json.JSONObject()
+        val list = node.optJSONArray("list") ?: org.json.JSONArray()
+        val replies = ArrayList<Comment>(list.length())
+        for (index in 0 until list.length()) {
+            commentFromApi(list.optJSONObject(index))?.let { replies.add(it) }
+        }
+        return CommentPage(
+            comments = replies,
+            page = node.optInt("pageId", page).coerceAtLeast(1),
+            totalPages = node.optInt("maxPageId", 0),
+            total = node.optInt("totalCount", replies.size),
+        )
+    }
+
+    /** Posts a new track comment or reply (`/comment-mobile/v1/create`). Requires sign-in. */
+    fun createTrackComment(
+        trackNumber: String,
+        content: String,
+        parentId: String? = null,
+    ) {
+        val cookie = mainAppCookie()
+            ?: throw XmlyException("login_required", "请先登录后再发表评论", definitive = true)
+        val tid = xmlyIdentifier(trackNumber)
+        val body = content.trim()
+        if (body.isEmpty() || body.length > 500) {
+            throw XmlyException("invalid_comment", "评论内容需为 1~500 字", definitive = true)
+        }
+        val form = linkedMapOf(
+            "trackId" to tid,
+            "content" to body,
+        )
+        parentId?.trim()?.takeIf { it.isNotEmpty() }?.let { pid ->
+            form["parentId"] = xmlyIdentifier(pid)
+        }
+        val payload = http.postForm(
+            origin = mobile,
+            path = "/comment-mobile/v1/create",
+            form = form,
+            readOnly = false,
+            headers = mapOf(
+                "User-Agent" to MAIN_APP_UA,
+                "Cookie" to cookie,
+            ),
+        )
+        val ret = payload.optInt("ret", -1)
+        if (ret != 0 && ret != 200) {
+            val msg = payload.optString("msg").ifBlank { "评论发送失败" }
+            throw XmlyException("comment_create_failed", msg, definitive = true)
+        }
+    }
+
+    /** Deletes one of the current account's own track comments (`/mobile/comment/delete/{ts}`). */
+    fun deleteTrackComment(
+        trackNumber: String,
+        commentId: String,
+    ) {
+        val cookie = mainAppCookie()
+            ?: throw XmlyException("login_required", "请先登录后再删除评论", definitive = true)
+        val tid = xmlyIdentifier(trackNumber)
+        val cid = xmlyIdentifier(commentId)
+        val ts = ServerClock.now()
+        val payload = http.postForm(
+            origin = mobile,
+            path = "/mobile/comment/delete/$ts",
+            form = mapOf(
+                "trackId" to tid,
+                "commentId" to cid,
+            ),
+            readOnly = false,
+            headers = mapOf(
+                "User-Agent" to MAIN_APP_UA,
+                "Cookie" to cookie,
+            ),
+        )
+        val ret = payload.optInt("ret", -1)
+        if (ret != 0 && ret != 200) {
+            val msg = payload.optString("msg").ifBlank { "删除评论失败" }
+            throw XmlyException("comment_delete_failed", msg, definitive = true)
+        }
+    }
+
     /**
      * Resolves the best playable URL for [number].
      *
@@ -942,22 +1158,44 @@ class XmlyClient(
                 commentFromApi(replies.optJSONObject(index))?.let { nested.add(it) }
             }
         }
+        val resolvedId = listOf("id", "commentId", "replyId")
+            .firstNotNullOfOrNull { key ->
+                raw.opt(key)?.toString()?.takeIf { it.isNotEmpty() && it != "null" && it != "0" }
+            } ?: ""
+        val createdAtText = raw.optString("createAt").takeIf { it.isNotBlank() }
+            ?: formatCommentTimestamp(raw.optLong("createdAt", 0L))
+        val replyTo = raw.optString("parentReplyNickName").takeIf { it.isNotBlank() }
+            ?: raw.optString("parentNickname").takeIf { it.isNotBlank() }
+            ?: ""
         return Comment(
-            id = raw.opt("id")?.toString()?.takeIf { it.isNotEmpty() && it != "null" } ?: "",
+            id = resolvedId,
             uid = raw.opt("uid")?.toString()?.takeIf { it != "null" } ?: "",
             nickname = raw.optString("nickname"),
             avatarUrl = commentAvatar(raw.optString("smallHeader")),
             content = content,
-            createdAt = raw.optString("createAt"),
+            createdAt = createdAtText,
             likes = raw.optInt("likes", 0),
             replyCount = raw.optInt("replyCount", 0),
             replies = nested,
+            replyToNickname = replyTo,
         )
+    }
+
+    private fun formatCommentTimestamp(millis: Long): String {
+        if (millis <= 0L) return ""
+        return runCatching {
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(java.util.Date(millis))
+        }.getOrDefault("")
     }
 
     private fun commentAvatar(value: String): String? {
         if (value.isEmpty()) return null
-        val normalized = if (value.startsWith("//")) "https:$value" else value
+        val normalized = when {
+            value.startsWith("//") -> "https:$value"
+            value.startsWith("http://") -> "https://${value.removePrefix("http://")}"
+            else -> value
+        }
         return normalized.takeIf { it.startsWith("https://") }
     }
 
@@ -1017,6 +1255,7 @@ class XmlyClient(
         const val WELFARE = "https://m.ximalaya.com"
         const val ANONYMOUS = "anonymous"
         const val MAIN_APP_UA = "ting_v9.4.32_c5(CFNetwork, iOS)"
+        const val MAIN_APP_ANDROID_UA = "ting_9.5.1(Android,35)"
         const val ANONYMOUS_MAIN_APP_COOKIE =
             "1&_device=android&a1b2c3d4-e5f6-4789-abcd-ef0123456789&9.4.32; " +
                 "channel=and-d10; impl=com.ximalaya.ting.android; appid=1463"

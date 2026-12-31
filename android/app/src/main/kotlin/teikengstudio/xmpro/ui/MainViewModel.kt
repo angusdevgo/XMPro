@@ -260,6 +260,13 @@ data class UiState(
     val commentsPage: Int = 0,
     val commentsTotal: Int = 0,
     val commentsHasMore: Boolean = false,
+    val commentReplies: Map<String, teikengstudio.xmpro.model.CommentRepliesState> = emptyMap(),
+    val commentSubmitting: Boolean = false,
+    /** AI timed manuscript / plain rich-text transcript sheet for the playing episode. */
+    val manuscriptOpen: Boolean = false,
+    val manuscript: teikengstudio.xmpro.model.Manuscript? = null,
+    val manuscriptLoading: Boolean = false,
+    val manuscriptError: String? = null,
     /** Cover danmaku overlay for the currently playing episode. */
     val danmakuEnabled: Boolean = true,
     val danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
@@ -1982,6 +1989,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
                             playVolume = effectiveVolume,
                             albumOverride = override,
                             episodeSkipDisabled = introPlan.disableEpisode,
+                            manuscript = if (it.manuscript?.trackId == played.number) it.manuscript else null,
+                            manuscriptError = null,
                             message = introPlan.notice ?: it.message,
                         )
                     }
@@ -2376,6 +2385,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 commentsTotal = 0,
                 commentsHasMore = false,
                 commentsError = null,
+                commentReplies = emptyMap(),
             )
         }
         loadComments(track.number, 1)
@@ -2395,6 +2405,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 commentsTotal = 0,
                 commentsHasMore = false,
                 commentsError = null,
+                commentReplies = emptyMap(),
             )
         }
         loadAlbumComments(clean, 1, _state.value.commentsHot)
@@ -2418,6 +2429,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     commentsTotal = 0,
                     commentsHasMore = false,
                     commentsError = null,
+                    commentReplies = emptyMap(),
                 )
             }
             loadAlbumComments(albumId, 1, current.commentsHot)
@@ -2431,6 +2443,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     commentsTotal = 0,
                     commentsHasMore = false,
                     commentsError = null,
+                    commentReplies = emptyMap(),
                 )
             }
             loadComments(track.number, 1)
@@ -2452,12 +2465,233 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 commentsTotal = 0,
                 commentsHasMore = false,
                 commentsError = null,
+                commentReplies = emptyMap(),
             )
         }
         loadAlbumComments(albumId, 1, hot)
     }
 
     fun closeComments() { _state.update { it.copy(commentsOpen = false) } }
+
+    /** Expands or collapses the full paginated replies thread under [commentId]. */
+    fun toggleCommentReplies(commentId: String) {
+        if (commentId.isEmpty()) return
+        val existing = _state.value.commentReplies[commentId]
+        if (existing != null && existing.expanded) {
+            _state.update {
+                it.copy(commentReplies = it.commentReplies + (commentId to existing.copy(expanded = false)))
+            }
+            return
+        }
+        if (existing != null && existing.items.isNotEmpty()) {
+            _state.update {
+                it.copy(commentReplies = it.commentReplies + (commentId to existing.copy(expanded = true)))
+            }
+            return
+        }
+        loadCommentReplies(commentId, page = 1)
+    }
+
+    /** Loads the next page of replies under [commentId]. */
+    fun loadMoreCommentReplies(commentId: String) {
+        val existing = _state.value.commentReplies[commentId] ?: return
+        if (existing.loading || !existing.hasMore) return
+        loadCommentReplies(commentId, page = existing.page + 1)
+    }
+
+    private fun loadCommentReplies(commentId: String, page: Int) {
+        val current = _state.value
+        val scope = current.commentsScope
+        val targetId = if (scope == "album") {
+            current.commentsAlbumId
+                ?: current.album?.album?.id
+                ?: current.playing?.albumKey
+                ?: return
+        } else {
+            current.playing?.number ?: return
+        }
+        val prev = current.commentReplies[commentId] ?: teikengstudio.xmpro.model.CommentRepliesState()
+        _state.update {
+            it.copy(
+                commentReplies = it.commentReplies + (
+                    commentId to prev.copy(expanded = true, loading = true, error = null)
+                ),
+            )
+        }
+        val identity = container.activeAccount
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val client = container.client(identity)
+                    if (scope == "album") {
+                        client.albumCommentReplies(targetId, commentId, page = page)
+                    } else {
+                        client.trackCommentReplies(targetId, commentId, page = page)
+                    }
+                }
+                _state.update { state ->
+                    val cur = state.commentReplies[commentId] ?: prev
+                    val merged = if (page == 1) {
+                        result.comments
+                    } else {
+                        val seen = cur.items.map { it.id }.toHashSet()
+                        cur.items + result.comments.filter { it.id.isEmpty() || seen.add(it.id) }
+                    }
+                    state.copy(
+                        commentReplies = state.commentReplies + (
+                            commentId to cur.copy(
+                                items = merged,
+                                page = result.page,
+                                total = result.total.coerceAtLeast(merged.size),
+                                hasMore = result.hasMore && result.comments.isNotEmpty(),
+                                loading = false,
+                                expanded = true,
+                                error = null,
+                            )
+                        ),
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update { state ->
+                    val cur = state.commentReplies[commentId] ?: prev
+                    state.copy(
+                        commentReplies = state.commentReplies + (
+                            commentId to cur.copy(loading = false, error = describe(error))
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Posts a track comment or reply to [parentId], then reloads the affected thread. */
+    fun postTrackComment(content: String, parentId: String? = null) {
+        val current = _state.value
+        val track = current.playing ?: return
+        if (current.commentSubmitting) return
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) return
+        val identity = container.activeAccount
+        if (identity == null) {
+            _state.update { it.copy(message = "请先登录后再发表评论") }
+            return
+        }
+        _state.update { it.copy(commentSubmitting = true) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    container.client(identity).createTrackComment(track.number, trimmed, parentId)
+                }
+                _state.update { it.copy(commentSubmitting = false, message = "评论已发送") }
+                if (!parentId.isNullOrEmpty()) {
+                    loadCommentReplies(parentId, page = 1)
+                } else {
+                    loadComments(track.number, 1)
+                }
+            } catch (error: Exception) {
+                _state.update { it.copy(commentSubmitting = false, message = describe(error)) }
+            }
+        }
+    }
+
+    /** Deletes the current account's own track comment and removes it from the list. */
+    fun deleteTrackComment(commentId: String) {
+        val current = _state.value
+        val track = current.playing ?: return
+        val identity = container.activeAccount
+        if (identity == null) {
+            _state.update { it.copy(message = "请先登录后再删除评论") }
+            return
+        }
+        val myUid = current.accounts.firstOrNull { it.active }?.uid.orEmpty()
+        val target = current.comments.firstOrNull { it.id == commentId }
+        if (target != null && myUid.isNotEmpty() && target.uid.isNotEmpty() && target.uid != myUid) {
+            _state.update { it.copy(message = "只能删除当前账号自己的评论") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    container.client(identity).deleteTrackComment(track.number, commentId)
+                }
+                _state.update { state ->
+                    state.copy(
+                        comments = state.comments.filterNot { it.id == commentId },
+                        commentsTotal = (state.commentsTotal - 1).coerceAtLeast(0),
+                        commentReplies = state.commentReplies - commentId,
+                        message = "评论已删除",
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update { it.copy(message = describe(error)) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- manuscript
+
+    /** Opens the AI timed manuscript / plain transcript sheet for the active track. */
+    fun openManuscript() {
+        val track = _state.value.playing ?: return
+        val cached = _state.value.manuscript?.takeIf { it.trackId == track.number }
+        _state.update {
+            it.copy(
+                manuscriptOpen = true,
+                manuscript = cached,
+                manuscriptError = null,
+            )
+        }
+        if (cached == null) {
+            loadManuscript(track.number, forceRefresh = false)
+        }
+    }
+
+    fun closeManuscript() {
+        _state.update { it.copy(manuscriptOpen = false) }
+    }
+
+    fun refreshManuscript() {
+        val track = _state.value.playing ?: return
+        loadManuscript(track.number, forceRefresh = true)
+    }
+
+    private fun loadManuscript(trackNumber: String, forceRefresh: Boolean) {
+        _state.update { it.copy(manuscriptLoading = true, manuscriptError = null) }
+        val identity = container.activeAccount
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    container.client(identity).fetchManuscript(trackNumber, forceRefresh = forceRefresh)
+                }
+                _state.update { state ->
+                    if (state.playing?.number != trackNumber) {
+                        state.copy(manuscriptLoading = false)
+                    } else {
+                        state.copy(
+                            manuscript = result,
+                            manuscriptLoading = false,
+                            manuscriptError = null,
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                _state.update { state ->
+                    if (state.playing?.number != trackNumber) {
+                        state.copy(manuscriptLoading = false)
+                    } else {
+                        state.copy(
+                            manuscriptLoading = false,
+                            manuscriptError = describe(error),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun notifyMessage(text: String) {
+        _state.update { it.copy(message = text) }
+    }
 
     fun loadMoreComments() {
         val current = _state.value

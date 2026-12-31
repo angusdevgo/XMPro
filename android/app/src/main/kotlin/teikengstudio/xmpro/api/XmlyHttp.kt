@@ -153,6 +153,30 @@ class XmlyHttp(
         runCatching { client.connectionPool.evictAll() }
     }
 
+    /** Downloads a plain-text CDN resource (e.g. encrypted AI manuscript) with bounded size. */
+    fun getRawText(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        maxBytes: Int = 8 * 1024 * 1024,
+    ): String {
+        val startedAt = System.currentTimeMillis()
+        val builder = Request.Builder().url(url.toHttpUrl())
+        headers.forEach { (key, value) -> builder.header(key, value) }
+        client.newCall(builder.build()).execute().use { response ->
+            val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+            teikengstudio.xmpro.data.AppLogger.http("GET", response.request.url.encodedPath, response.code, elapsed)
+            if (!response.isSuccessful) {
+                throw XmlyException("http_${response.code}", "文稿资源下载失败（HTTP ${response.code}）")
+            }
+            val declared = response.header("Content-Length")?.toLongOrNull()
+            if (declared != null && declared > maxBytes) {
+                throw XmlyException("response_too_large", "文稿内容过大")
+            }
+            val stream = response.body?.byteStream() ?: return ""
+            return readBounded(stream, maxBytes)
+        }
+    }
+
     private fun execute(
         method: String,
         origin: String,

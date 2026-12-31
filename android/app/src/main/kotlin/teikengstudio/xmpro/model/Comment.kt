@@ -18,9 +18,20 @@ class Comment(
     val likes: Int = 0,
     val replyCount: Int = 0,
     val replies: List<Comment> = emptyList(),
+    val replyToNickname: String = "",
 ) {
     val hasTime: Boolean get() = createdAt.isNotEmpty()
 }
+
+data class CommentRepliesState(
+    val items: List<Comment> = emptyList(),
+    val page: Int = 0,
+    val total: Int = 0,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val expanded: Boolean = false,
+    val error: String? = null,
+)
 
 class CommentPage(
     val comments: List<Comment>,
