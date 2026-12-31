@@ -12,6 +12,7 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import teikengstudio.xmpro.model.XmlyException
+import teikengstudio.xmpro.nativebridge.XmproNative
 
 class StorageException(val code: String, override val message: String) : Exception(message)
 
@@ -39,6 +40,15 @@ class AppStorage private constructor(
     /** Defensive copy; callers never share the live tree. */
     fun state(): JSONObject = synchronized(writeLock) { JSONObject(current.toString()) }
 
+    /**
+     * Zero-clone read-only snapshot of the live immutable tree.
+     *
+     * Safe because [transaction] always builds a new tree and swaps [current]
+     * atomically instead of mutating it in place. Callers MUST NOT mutate the
+     * returned object.
+     */
+    fun readOnlyState(): JSONObject = current
+
     fun rawState(): JSONObject = current
 
     fun transaction(update: (JSONObject) -> Unit) {
@@ -46,8 +56,13 @@ class AppStorage private constructor(
             if (closed) throw StorageException("closed", "资料目录已关闭")
             val next = JSONObject(current.toString())
             update(next)
+            val serialized = next.toString()
+            if (XmproNative.atomicWriteStateOrSkip(directory.absolutePath, serialized)) {
+                current = next
+                return
+            }
             validate(next)
-            val bytes = next.toString().toByteArray()
+            val bytes = serialized.toByteArray()
             if (bytes.size > MAX_STATE_BYTES) {
                 throw StorageException("too_large", "资料超过大小限制，未保存更改")
             }
@@ -202,9 +217,13 @@ class AppStorage private constructor(
         private fun readState(file: File): JSONObject {
             try {
                 if (file.length() > MAX_STATE_BYTES) throw IllegalArgumentException("too large")
-                val parsed = JSONObject(file.readText())
-                validate(parsed)
-                return parsed
+                val text = file.readText()
+                if (!XmproNative.validateStateOrSkip(text)) {
+                    val parsed = JSONObject(text)
+                    validate(parsed)
+                    return parsed
+                }
+                return JSONObject(text)
             } catch (_: Exception) {
                 throw StorageException("corrupt", "资料文件损坏，请恢复备份或选择其他资料目录")
             }

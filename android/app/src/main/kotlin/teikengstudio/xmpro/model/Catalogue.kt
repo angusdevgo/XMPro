@@ -1,6 +1,9 @@
 package teikengstudio.xmpro.model
 
+import androidx.compose.runtime.Immutable
+
 /** Minimal track view; artwork/metadata caching arrives with the catalogue port. */
+@Immutable
 class Track(
     rawId: String,
     val title: String = "",
@@ -38,6 +41,7 @@ class Track(
     )
 }
 
+@Immutable
 class Album(
     rawId: String,
     val title: String = "",
@@ -50,6 +54,7 @@ class Album(
     val id: String = xmlyIdentifier(rawId)
 }
 
+@Immutable
 class AlbumPage(
     val album: Album,
     val tracks: List<Track>,
@@ -58,6 +63,7 @@ class AlbumPage(
     val total: Int,
 )
 
+@Immutable
 class SearchPage(
     val tracks: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),

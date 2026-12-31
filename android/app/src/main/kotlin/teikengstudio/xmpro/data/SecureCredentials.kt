@@ -8,6 +8,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.io.File
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import teikengstudio.xmpro.model.Credentials
 
 /**
@@ -21,8 +22,12 @@ import teikengstudio.xmpro.model.Credentials
 class SecureCredentials(context: Context) {
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences = openPrefs(appContext)
+    private val cache = ConcurrentHashMap<String, Credentials>()
+    private val missing = ConcurrentHashMap.newKeySet<String>()
 
     fun save(credentials: Credentials) {
+        cache[credentials.identity] = credentials
+        missing.remove(credentials.identity)
         runCatching {
             prefs.edit()
                 .putString("${credentials.identity}.token", credentials.token)
@@ -31,13 +36,25 @@ class SecureCredentials(context: Context) {
         }.onFailure { Log.w(TAG, "save credentials failed", it) }
     }
 
-    fun load(identity: String): Credentials? = runCatching {
-        val token = prefs.getString("$identity.token", null) ?: return null
-        val device = prefs.getString("$identity.device", null) ?: return null
-        Credentials(token, device)
-    }.getOrNull()
+    fun load(identity: String): Credentials? {
+        cache[identity]?.let { return it }
+        if (missing.contains(identity)) return null
+        val loaded = runCatching {
+            val token = prefs.getString("$identity.token", null) ?: return@runCatching null
+            val device = prefs.getString("$identity.device", null) ?: return@runCatching null
+            Credentials(token, device)
+        }.getOrNull()
+        if (loaded != null) {
+            cache[identity] = loaded
+        } else {
+            missing.add(identity)
+        }
+        return loaded
+    }
 
     fun remove(identity: String) {
+        cache.remove(identity)
+        missing.add(identity)
         runCatching {
             prefs.edit()
                 .remove("$identity.token")

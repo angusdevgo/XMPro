@@ -43,6 +43,7 @@ if (apkRequested) {
 android {
     namespace = "teikengstudio.xmpro"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "teikengstudio.xmpro"
@@ -98,6 +99,87 @@ android {
     testOptions {
         unitTests.all { it.useJUnitPlatform() }
     }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
+        }
+    }
+}
+
+val rustCoreDir = rootProject.projectDir.parentFile.resolve("rust/xmpro-core")
+val rustJniOutDir = layout.buildDirectory.dir("generated/jniLibs/arm64-v8a")
+
+val buildRustArm64 = tasks.register("buildRustArm64") {
+    group = "build"
+    description = "Compiles rust/xmpro-core for aarch64-linux-android with 16KB page alignment."
+    inputs.dir(rustCoreDir.resolve("src"))
+    inputs.file(rustCoreDir.resolve("Cargo.toml"))
+    outputs.file(rustJniOutDir.map { it.file("libxmpro_core.so") })
+
+    doLast {
+        val osName = System.getProperty("os.name").lowercase()
+        val isWindows = osName.contains("win")
+        val hostTag = when {
+            isWindows -> "windows-x86_64"
+            osName.contains("mac") -> "darwin-x86_64"
+            else -> "linux-x86_64"
+        }
+
+        val localProps = Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.isFile) f.inputStream().use { load(it) }
+        }
+        val sdkDir = System.getenv("ANDROID_HOME")
+            ?: System.getenv("ANDROID_SDK_ROOT")
+            ?: localProps.getProperty("sdk.dir")
+        val ndkCandidates = listOfNotNull(
+            System.getenv("ANDROID_NDK_HOME"),
+            System.getenv("ANDROID_NDK_LATEST_HOME"),
+            System.getenv("ANDROID_NDK_ROOT"),
+            sdkDir?.let { "$it/ndk/27.2.12479018" },
+            sdkDir?.let { dir ->
+                file("$dir/ndk").listFiles()?.filter { it.isDirectory }
+                    ?.maxByOrNull { it.name }?.absolutePath
+            },
+        )
+        val ndkDir = ndkCandidates.map(::file).firstOrNull { it.isDirectory }
+            ?: error("Android NDK not found. Checked: $ndkCandidates")
+
+        val binDir = ndkDir.resolve("toolchains/llvm/prebuilt/$hostTag/bin")
+        val clang = binDir.resolve(if (isWindows) "aarch64-linux-android24-clang.cmd" else "aarch64-linux-android24-clang")
+        val ar = binDir.resolve(if (isWindows) "llvm-ar.exe" else "llvm-ar")
+        require(clang.isFile) { "NDK linker not found at ${clang.absolutePath}" }
+
+        val cargoExe = if (isWindows) "cargo.exe" else "cargo"
+        exec {
+            workingDir = rustCoreDir
+            environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang.absolutePath)
+            environment(
+                "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS",
+                "-C link-arg=-Wl,-z,max-page-size=16384",
+            )
+            environment("CC_aarch64_linux_android", clang.absolutePath)
+            environment("AR_aarch64_linux_android", ar.absolutePath)
+            commandLine(
+                cargoExe,
+                "build",
+                "--release",
+                "--target",
+                "aarch64-linux-android",
+            )
+        }
+
+        val builtSo = rustCoreDir.resolve("target/aarch64-linux-android/release/libxmpro_core.so")
+        require(builtSo.isFile) { "Expected Rust artifact missing: ${builtSo.absolutePath}" }
+        val outDir = rustJniOutDir.get().asFile
+        outDir.mkdirs()
+        builtSo.copyTo(outDir.resolve("libxmpro_core.so"), overwrite = true)
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(buildRustArm64)
 }
 
 kotlin {

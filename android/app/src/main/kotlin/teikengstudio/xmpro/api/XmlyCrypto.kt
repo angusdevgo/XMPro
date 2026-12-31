@@ -7,6 +7,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import teikengstudio.xmpro.model.Credentials
 import teikengstudio.xmpro.model.XmlyException
+import teikengstudio.xmpro.nativebridge.XmproNative
 
 /**
  * Protocol cryptography ported from xmly/client.py (AGPL-3.0-or-later).
@@ -25,10 +26,23 @@ object XmlyCrypto {
     val playKey: ByteArray get() = playKeyBytes.copyOf()
     val durationKey: ByteArray get() = durationKeyBytes.copyOf()
 
-    private fun hex(value: String): ByteArray =
-        ByteArray(value.length / 2) { index ->
-            value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+    private fun hexNibble(ch: Char): Int = when (ch) {
+        in '0'..'9' -> ch.code - '0'.code
+        in 'a'..'f' -> ch.code - 'a'.code + 10
+        in 'A'..'F' -> ch.code - 'A'.code + 10
+        else -> throw IllegalArgumentException("invalid hex char")
+    }
+
+    private fun hex(value: String): ByteArray {
+        val len = value.length / 2
+        val out = ByteArray(len)
+        var i = 0
+        while (i < len) {
+            out[i] = ((hexNibble(value[i * 2]) shl 4) or hexNibble(value[i * 2 + 1])).toByte()
+            i++
         }
+        return out
+    }
 
     private fun cipher(mode: Int, key: ByteArray): Cipher =
         Cipher.getInstance("AES/ECB/PKCS5Padding").apply {
@@ -37,6 +51,7 @@ object XmlyCrypto {
 
     /** Serializes [value] (already JSON encoded) into the line-wrapped envelope. */
     fun encrypt(json: String, key: ByteArray): String {
+        XmproNative.encryptEnvelopeOrNull(json, key)?.let { return it }
         val raw = json.toByteArray()
         if (raw.size > 2 * 1024 * 1024) throw XmlyException("invalid_encoding", "协议数据过大")
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(cipher(Cipher.ENCRYPT_MODE, key).doFinal(raw))
@@ -45,6 +60,7 @@ object XmlyCrypto {
 
     /** Accepts the newline wrapped, url-safe base64 envelope used by the API. */
     fun decrypt(value: String, key: ByteArray): String {
+        XmproNative.decryptEnvelopeOrNull(value, key)?.let { return it }
         try {
             if (value.length > 4 * 1024 * 1024) throw IllegalArgumentException("too long")
             val text = value.replace("\r", "").replace("\n", "")
@@ -63,6 +79,7 @@ object XmlyCrypto {
 
     /** Decrypts `playpage.docInfo.docUrl` into the signed CDN URL. */
     fun manuscriptUrl(encrypted: String): String {
+        XmproNative.decryptManuscriptUrlOrNull(encrypted)?.let { return it }
         val url = decrypt(encrypted, manuscriptUrlKeyBytes).trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             throw XmlyException("invalid_manuscript_url", "AI 文稿地址格式无效")
@@ -72,6 +89,7 @@ object XmlyCrypto {
 
     /** Decrypts the hex-encoded DES/ECB AI manuscript payload returned by CDN. */
     fun manuscriptText(hexCipher: String): String {
+        XmproNative.decryptManuscriptBodyOrNull(hexCipher)?.let { return it }
         try {
             val clean = hexCipher.trim()
             if (clean.isEmpty() || clean.length % 2 != 0 || clean.length > 16 * 1024 * 1024) {
@@ -107,13 +125,14 @@ object XmlyCrypto {
 
     /** Builds the TAC ticket used by authenticated track endpoints. */
     fun freshTicket(credentials: Credentials, attributes: String? = null, nowSeconds: Long? = null): String {
+        val seconds = nowSeconds ?: (ServerClock.now() / 1000)
+        XmproNative.freshTicketOrNull(credentials.uid, credentials.deviceId, attributes, seconds)?.let { return it }
         val identity = MessageDigest.getInstance("MD5")
             .digest("${credentials.uid}|${credentials.deviceId}".toByteArray())
         val random = SecureRandom()
         val uuid = ByteArray(16).also(random::nextBytes)
         uuid[6] = ((uuid[6].toInt() and 0x0F) or 0x40).toByte()
         uuid[8] = ((uuid[8].toInt() and 0x3F) or 0x80).toByte()
-        val seconds = nowSeconds ?: (ServerClock.now() / 1000)
         val payload = ByteArray(4 + 16 + 16)
         payload[0] = ((seconds shr 24) and 0xFF).toByte()
         payload[1] = ((seconds shr 16) and 0xFF).toByte()

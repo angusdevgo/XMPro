@@ -220,12 +220,13 @@ class XmlyClient(
         val cdnUrl = XmlyCrypto.manuscriptUrl(docUrlEnc)
         val rawBody = fetchManuscriptCdnBody(cdnUrl).trim()
         if (rawBody.isEmpty()) return null
-        val jsonText = if (rawBody.startsWith("[") || rawBody.startsWith("{")) {
-            rawBody
+        val timed = if (!rawBody.startsWith("[") && !rawBody.startsWith("{")) {
+            teikengstudio.xmpro.nativebridge.XmproNative.decryptAndParseManuscriptOrNull(rawBody)
+                ?.let { teikengstudio.xmpro.model.Manuscript.fromCompactJson(id, it) }
+                ?: teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, XmlyCrypto.manuscriptText(rawBody))
         } else {
-            XmlyCrypto.manuscriptText(rawBody)
-        }
-        val timed = teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, jsonText) ?: return null
+            teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, rawBody)
+        } ?: return null
         if (timed.isEmpty) return null
         synchronized(manuscriptCache) { manuscriptCache[id] = timed }
         return timed

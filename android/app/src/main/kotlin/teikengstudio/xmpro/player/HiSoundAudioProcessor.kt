@@ -14,6 +14,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
+import teikengstudio.xmpro.nativebridge.XmproNative
 
 /**
  * Lightweight software PCM DSP processor for curated listening presets:
@@ -34,6 +35,31 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
     private var appliedVolumeBoost: Int = -1
     private var sampleRate: Int = 44100
     private var channelCount: Int = 2
+
+    // Native Rust DSP handle (0 when running in Kotlin fallback mode).
+    private var nativeHandle: Long = 0L
+
+    private fun ensureNativeHandle(): Long {
+        if (!XmproNative.isAvailable) return 0L
+        if (nativeHandle == 0L) {
+            nativeHandle = XmproNative.dspCreate()
+            if (nativeHandle != 0L) {
+                XmproNative.dspSetFormat(nativeHandle, sampleRate, channelCount)
+            }
+        }
+        return nativeHandle
+    }
+
+    private fun presetId(preset: EffectPreset): Int = when (preset) {
+        EffectPreset.Off -> 0
+        EffectPreset.Vocal -> 1
+        EffectPreset.Denoise -> 2
+        EffectPreset.Loudness -> 3
+        EffectPreset.FastPace -> 4
+        EffectPreset.Sleep -> 5
+        EffectPreset.Surround -> 6
+        EffectPreset.Bass -> 7
+    }
 
     // Up to 4 cascaded biquad filters per channel (L=0, R=1).
     private val filters = Array(4) { BiquadFilter() }
@@ -96,17 +122,31 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
         }
         sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         channelCount = inputAudioFormat.channelCount
-        allocateDelayLines(sampleRate)
+        val h = ensureNativeHandle()
+        if (h != 0L) {
+            XmproNative.dspSetFormat(h, sampleRate, channelCount)
+        } else {
+            allocateDelayLines(sampleRate)
+        }
         appliedStrength = -1
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        resetDelayState()
+        if (nativeHandle != 0L) {
+            XmproNative.dspReset(nativeHandle)
+        } else {
+            resetDelayState()
+        }
     }
 
     override fun onReset() {
-        resetDelayState()
+        if (nativeHandle != 0L) {
+            XmproNative.dspDestroy(nativeHandle)
+            nativeHandle = 0L
+        } else {
+            resetDelayState()
+        }
         appliedStrength = -1
     }
 
@@ -128,6 +168,42 @@ class HiSoundAudioProcessor : BaseAudioProcessor() {
 
         val effectivePreset = if (effectActive) state.preset else EffectPreset.Off
         val effectiveStrength = if (effectActive) state.strength else 0
+        val handle = ensureNativeHandle()
+        if (handle != 0L) {
+            if (effectivePreset != appliedPreset || effectiveStrength != appliedStrength || boostLevel != appliedVolumeBoost) {
+                appliedPreset = effectivePreset
+                appliedStrength = effectiveStrength
+                appliedVolumeBoost = boostLevel
+                XmproNative.dspConfigure(handle, presetId(effectivePreset), effectiveStrength, boostLevel)
+            }
+            if (inputBuffer.isDirect && out.isDirect) {
+                val written = XmproNative.dspProcessDirect(
+                    handle,
+                    inputBuffer,
+                    inputBuffer.position(),
+                    out,
+                    out.position(),
+                    remaining,
+                )
+                if (written > 0) {
+                    inputBuffer.position(inputBuffer.position() + written)
+                    out.position(out.position() + written)
+                    out.flip()
+                    return
+                }
+            } else {
+                val inArr = ByteArray(remaining)
+                inputBuffer.get(inArr)
+                val outArr = ByteArray(remaining)
+                val written = XmproNative.dspProcessArray(handle, inArr, outArr, remaining)
+                if (written > 0) {
+                    out.put(outArr, 0, written)
+                    out.flip()
+                    return
+                }
+            }
+        }
+
         if (effectivePreset != appliedPreset || effectiveStrength != appliedStrength || boostLevel != appliedVolumeBoost) {
             configurePreset(effectivePreset, effectiveStrength, boostLevel)
         }

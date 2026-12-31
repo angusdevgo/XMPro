@@ -1,5 +1,6 @@
 package teikengstudio.xmpro.data
 
+import androidx.compose.runtime.Immutable
 import java.time.Instant
 import org.json.JSONObject
 import teikengstudio.xmpro.model.Quota
@@ -12,6 +13,7 @@ fun Quota.toJson(): JSONObject = JSONObject().apply {
 }
 
 /** One imported account as shown in settings; never holds the token itself. */
+@Immutable
 class AccountSummary(
     val identity: String,
     val uid: String,

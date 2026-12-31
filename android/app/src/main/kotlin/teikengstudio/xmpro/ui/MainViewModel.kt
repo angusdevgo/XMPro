@@ -53,6 +53,7 @@ private data class ListeningLoad(
     val favorites: Result<FavoritePage>,
 )
 
+@androidx.compose.runtime.Immutable
 data class UiState(
     val signedIn: Boolean = false,
     val account: String? = null,

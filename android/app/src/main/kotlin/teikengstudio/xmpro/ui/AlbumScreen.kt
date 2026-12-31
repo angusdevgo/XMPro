@@ -64,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -99,12 +101,10 @@ fun AlbumScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     ScrollHideEffect(listState, onBarsHidden)
-    // Only a finished file is "downloaded"; queued rows still show the entry.
-    val downloaded = state.downloads
-        .filter { it.state == teikengstudio.xmpro.download.DownloadState.DONE }
-        .map { it.id }
-        .toSet()
-    val baseWindow = state.albumTracks()
+    val downloaded = state.downloadedIds
+    val baseWindow = remember(state.album, state.albumRangeStart, state.albumRangeEnd) {
+        state.albumTracks()
+    }
     val window = remember(baseWindow, descending) {
         if (descending) baseWindow.asReversed() else baseWindow
     }
@@ -117,18 +117,19 @@ fun AlbumScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
         }
     }
-    val topBarTitleAlpha by animateFloatAsState(
+    val topBarTitleAlphaState = animateFloatAsState(
         targetValue = if (collapsedTitle || album == null) 1f else 0f,
         animationSpec = if (collapsedTitle) XmMotion.overlayIn() else XmMotion.overlayOut(),
         label = "albumTitleAlpha",
     )
 
     val heroCover = album?.coverUrl ?: page?.tracks?.firstOrNull()?.coverUrl
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(surfaceColor),
     ) {
         ArtworkBackdrop(
             coverUrl = heroCover,
@@ -142,7 +143,9 @@ fun AlbumScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = topBarTitleAlpha * 0.92f))
+                    .drawBehind {
+                        drawRect(surfaceColor.copy(alpha = topBarTitleAlphaState.value * 0.92f))
+                    }
                     .statusBarsPadding()
                     .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -162,7 +165,7 @@ fun AlbumScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .alpha(topBarTitleAlpha),
+                        .graphicsLayer { alpha = topBarTitleAlphaState.value },
                 )
                 if (album != null) {
                     TextButton(

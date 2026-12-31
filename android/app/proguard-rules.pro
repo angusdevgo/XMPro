@@ -13,3 +13,11 @@
 -dontwarn androidx.window.sidecar.SidecarInterface
 -dontwarn androidx.window.sidecar.SidecarProvider
 -dontwarn androidx.window.sidecar.SidecarWindowLayoutInfo
+
+# Keep Rust JNI native bridge class and all native entry points intact under R8.
+-keep class teikengstudio.xmpro.nativebridge.XmproNative {
+    *;
+}
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}

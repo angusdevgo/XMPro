@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -188,22 +190,29 @@ fun ShellScreen(
     ) {
         val screenHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val screenWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
-        val progress = playerProgress.value.coerceIn(0f, 1f)
+        val sheetMounted by remember {
+            derivedStateOf { playerOpen || playerProgress.value > 0.005f }
+        }
+        val showBackdropScrim by remember {
+            derivedStateOf { playerProgress.value > 0.005f }
+        }
 
         ThemedContent {
             Box(Modifier.fillMaxSize()) {
                 val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
 
                     // Underlying app shell with depth scale + corner morph while PlayerSheet opens/drags.
+                    // Reads playerProgress.value strictly inside graphicsLayer so drag/open runs at 0 recompositions.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val bgScale = 1f - 0.05f * progress
+                                val p = playerProgress.value.coerceIn(0f, 1f)
+                                val bgScale = 1f - 0.05f * p
                                 scaleX = bgScale
                                 scaleY = bgScale
-                                shape = RoundedCornerShape((20f * progress).dp)
-                                clip = progress > 0.005f
+                                shape = RoundedCornerShape((20f * p).dp)
+                                clip = p > 0.005f
                             }
                             .background(MaterialTheme.colorScheme.surface),
                     ) {
@@ -479,10 +488,11 @@ fun ShellScreen(
                                 .align(Alignment.BottomCenter)
                                 .onSizeChanged { dockHeightPx = it.height.coerceAtLeast(160) }
                                 .graphicsLayer {
+                                    val p = playerProgress.value.coerceIn(0f, 1f)
                                     val hideY = dockHeightPx * dockHideFraction
-                                    val playerPushY = dockHeightPx * progress
+                                    val playerPushY = dockHeightPx * p
                                     translationY = hideY + playerPushY
-                                    alpha = ((1f - dockHideFraction * 0.85f) * (1f - progress * 1.4f)).coerceIn(0f, 1f)
+                                    alpha = ((1f - dockHideFraction * 0.85f) * (1f - p * 1.4f)).coerceIn(0f, 1f)
                                 },
                         )
 
@@ -493,23 +503,27 @@ fun ShellScreen(
                                 .padding(bottom = if (navVisible) rootContentBottom else secondaryContentBottom),
                         )
 
-                        if (progress > 0.005f) {
+                        if (showBackdropScrim) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.35f * progress)),
+                                    .drawBehind {
+                                        val p = playerProgress.value.coerceIn(0f, 1f)
+                                        drawRect(Color.Black.copy(alpha = 0.35f * p))
+                                    },
                             )
                         }
                     }
 
-                    // Interactive draggable full-screen PlayerSheet (both enter & exit run smoothly).
-                    if (playerOpen || progress > 0.005f) {
-                        val topCorner = ((1f - progress) * 28f).dp
+                    // Interactive draggable full-screen PlayerSheet (GPU-only transform, 0 recompositions per drag frame).
+                    if (sheetMounted) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    translationY = (1f - progress) * screenHeightPx
+                                    val p = playerProgress.value.coerceIn(0f, 1f)
+                                    val topCorner = ((1f - p) * 28f).dp
+                                    translationY = (1f - p) * screenHeightPx
                                     shape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner)
                                     clip = topCorner > 0.5.dp
                                 }

@@ -1,5 +1,7 @@
 package teikengstudio.xmpro.model
 
+import androidx.compose.runtime.Immutable
+
 /** Built-in virtual channel id for the full official rankings tab. */
 const val RANKING_CHANNEL_ID = -100
 
@@ -41,6 +43,7 @@ data class AlbumBrowserSpec(
 /** A secondary tab inside one channel. */
 data class HomeTab(val tabId: Int, val title: String)
 
+@Immutable
 data class HomeAlbumStats(
     val score: Double? = null,
     val playCount: Long? = null,
@@ -48,6 +51,7 @@ data class HomeAlbumStats(
     val finished: Boolean = false,
 )
 
+@Immutable
 class HomeSection(
     val title: String,
     val albums: List<Album>,
@@ -55,6 +59,7 @@ class HomeSection(
     val stats: Map<String, HomeAlbumStats> = emptyMap(),
 )
 
+@Immutable
 class HomeContent(
     val sections: List<HomeSection>,
     val tabs: List<HomeTab> = emptyList(),
@@ -78,6 +83,7 @@ data class HomeCategoryGroup(
 )
 
 /** One page of albums from a category browse query. */
+@Immutable
 class CategoryAlbumPage(
     val albums: List<Album>,
     val stats: Map<String, HomeAlbumStats>,
@@ -86,6 +92,7 @@ class CategoryAlbumPage(
 )
 
 /** One subscribed album plus its newest episode and unread count. */
+@Immutable
 class SubscriptionItem(
     val album: Album,
     val latestTitle: String,
@@ -93,22 +100,26 @@ class SubscriptionItem(
     val updatedAt: Long,
 )
 
+@Immutable
 class SubscriptionPage(
     val items: List<SubscriptionItem>,
     val hasMore: Boolean,
 )
 
+@Immutable
 class FavoritePage(
     val items: List<Track>,
     val hasMore: Boolean,
 )
 
 /** A newly published episode in the "listening updates" feed. */
+@Immutable
 class UpdateItem(
     val track: Track,
     val publishedAt: Long,
 )
 
+@Immutable
 class UpdatePage(
     val items: List<UpdateItem>,
     val hasMore: Boolean,
@@ -116,6 +127,7 @@ class UpdatePage(
 )
 
 /** One cloud listening record: where playback stopped for a track. */
+@Immutable
 class HistoryRecord(
     val track: Track,
     val positionSeconds: Double,

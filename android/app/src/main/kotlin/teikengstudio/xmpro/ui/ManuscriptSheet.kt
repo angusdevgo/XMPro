@@ -319,7 +319,10 @@ private fun TimedSegmentRow(
     val spokenColor = scheme.primary
     val unspokenColor = scheme.onSurface.copy(alpha = 0.48f)
 
-    val styledText = remember(segment, isActive, positionMs, spokenColor, unspokenColor, inactiveColor) {
+    val activeWordIdx = remember(segment, isActive, positionMs) {
+        if (isActive) segment.activeWordIndex(positionMs) else -1
+    }
+    val styledText = remember(segment, isActive, activeWordIdx, spokenColor, unspokenColor, inactiveColor) {
         if (!isActive) {
             AnnotatedString(segment.text)
         } else if (segment.words.isEmpty()) {
@@ -330,9 +333,10 @@ private fun TimedSegmentRow(
             }
         } else {
             buildAnnotatedString {
-                for (piece in segment.words) {
-                    val spoken = positionMs >= piece.startMs
-                    val current = positionMs in piece.startMs..piece.endMs
+                for (idx in segment.words.indices) {
+                    val piece = segment.words[idx]
+                    val spoken = idx <= activeWordIdx
+                    val current = idx == activeWordIdx
                     withStyle(
                         SpanStyle(
                             color = if (spoken) spokenColor else unspokenColor,

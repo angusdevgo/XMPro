@@ -186,7 +186,7 @@ class AppContainer(context: Context) {
     // ------------------------------------------------------------------ accounts
 
     fun accounts(): List<AccountSummary> {
-        val state = store.state()
+        val state = store.readOnlyState()
         val records = state.optJSONObject("accounts") ?: return emptyList()
         val primary = state.optString("primaryAccountId").takeIf { it.isNotEmpty() }
         val active = activeAccount
@@ -331,7 +331,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    fun autoClaim(): Boolean = store.state().optJSONObject("settings")?.optBoolean("autoClaim", true) ?: true
+    fun autoClaim(): Boolean = store.readOnlyState().optJSONObject("settings")?.optBoolean("autoClaim", true) ?: true
 
     fun setAutoClaim(enabled: Boolean) {
         store.transaction { state ->
@@ -375,7 +375,7 @@ class AppContainer(context: Context) {
 
     fun bookmarks(): List<Bookmark> {
         val identity = activeAccount ?: return emptyList()
-        val library = store.state().optJSONObject("library")?.optJSONObject(identity)
+        val library = store.readOnlyState().optJSONObject("library")?.optJSONObject(identity)
         val items = library?.optJSONArray("bookmarks") ?: return emptyList()
         return (0 until items.length()).mapNotNull { index ->
             items.optJSONObject(index)?.let { Bookmark.fromJson(it) }
@@ -390,7 +390,7 @@ class AppContainer(context: Context) {
      */
     fun positions(): List<org.json.JSONObject> {
         val identity = activeAccount ?: return emptyList()
-        val items = store.state()
+        val items = store.readOnlyState()
             .optJSONObject("library")
             ?.optJSONObject(identity)
             ?.optJSONArray("positions")
@@ -474,7 +474,7 @@ class AppContainer(context: Context) {
      * Stored under the reserved `queue` key so the state file keeps its shape.
      */
     fun playSession(): PlaySession? = runCatching {
-        PlaySession.fromJson(store.state().optJSONObject("queue"))
+        PlaySession.fromJson(store.readOnlyState().optJSONObject("queue"))
     }.getOrNull()
 
     /** Snapshots what is playing, or clears it when playback was stopped. */
@@ -524,11 +524,11 @@ class AppContainer(context: Context) {
 
     // ---------------------------------------------------------------- settings
 
-    fun themeMode(): String = store.state().optJSONObject("settings")
+    fun themeMode(): String = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("appearance")?.optString("themeMode")?.takeIf { it.isNotEmpty() } ?: "system"
 
     fun oledBlack(): Boolean =
-        store.state().optJSONObject("settings")?.optJSONObject("appearance")?.optBoolean("oledBlack") ?: false
+        store.readOnlyState().optJSONObject("settings")?.optJSONObject("appearance")?.optBoolean("oledBlack") ?: false
 
     fun setThemeMode(mode: String) {
         store.transaction { state ->
@@ -548,7 +548,7 @@ class AppContainer(context: Context) {
 
     /** Android 12+ wallpaper palette switch. */
     fun dynamicColor(): Boolean =
-        store.state().optJSONObject("settings")?.optJSONObject("appearance")?.optBoolean("dynamicColor")
+        store.readOnlyState().optJSONObject("settings")?.optJSONObject("appearance")?.optBoolean("dynamicColor")
             ?: false
 
     fun setDynamicColor(enabled: Boolean) {
@@ -560,7 +560,7 @@ class AppContainer(context: Context) {
     }
 
     /** Seed colour packed as ARGB; defaults to the brand pine-mint palette. */
-    fun seedColor(): Int = store.state().optJSONObject("settings")
+    fun seedColor(): Int = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("appearance")?.optInt("seedColor", 0)?.takeIf { it != 0 }
         ?: teikengstudio.xmpro.ui.theme.DefaultSeedArgb
 
@@ -575,7 +575,7 @@ class AppContainer(context: Context) {
     // ---------------------------------------------------------------- playback
 
     /** Requested audio quality: auto, m4a_128, m4a_64, mp3_64 or mp3_32. */
-    fun playbackQuality(): String = store.state().optJSONObject("settings")
+    fun playbackQuality(): String = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optString("quality")?.takeIf { it.isNotEmpty() } ?: "auto"
 
     fun setPlaybackQuality(quality: String) {
@@ -587,11 +587,11 @@ class AppContainer(context: Context) {
     }
 
     /** Sound preset id; see EffectPreset. */
-    fun effectPreset(): String = store.state().optJSONObject("settings")
+    fun effectPreset(): String = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optString("effectPreset")?.takeIf { it.isNotEmpty() } ?: "off"
 
     /** Preset intensity, 0..100. */
-    fun effectStrength(): Int = (store.state().optJSONObject("settings")
+    fun effectStrength(): Int = (store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optInt("effectStrength", 50) ?: 50).coerceIn(0, 100)
 
     fun setEffect(preset: String, strength: Int) {
@@ -604,7 +604,7 @@ class AppContainer(context: Context) {
     }
 
     /** Extra software volume boost steps above system max volume, 0..10. */
-    fun volumeBoost(): Int = (store.state().optJSONObject("settings")
+    fun volumeBoost(): Int = (store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optInt("volumeBoost", 0) ?: 0)
         .coerceIn(0, teikengstudio.xmpro.player.MAX_VOLUME_BOOST)
 
@@ -623,7 +623,7 @@ class AppContainer(context: Context) {
      * episode, so the trim points follow the track length instead.
      */
     /** App playback volume, 0..1; kept across albums and sessions. */
-    fun playVolume(): Float = store.state().optJSONObject("settings")
+    fun playVolume(): Float = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optDouble("volume", 1.0)?.toFloat()?.coerceIn(0f, 1f) ?: 1f
 
     fun setPlayVolume(volume: Float) {
@@ -635,7 +635,7 @@ class AppContainer(context: Context) {
     }
 
     /** Playback speed, clamped to the range the player sheet offers. */
-    fun playSpeed(): Float = store.state().optJSONObject("settings")
+    fun playSpeed(): Float = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optDouble("speed", 1.0)?.toFloat()
         ?.takeIf { it.isFinite() }?.coerceIn(0.5f, 3f) ?: 1f
 
@@ -648,7 +648,7 @@ class AppContainer(context: Context) {
     }
 
     /** Whether the app probes for a new release on start-up. */
-    fun autoCheckUpdate(): Boolean = store.state().optJSONObject("settings")
+    fun autoCheckUpdate(): Boolean = store.readOnlyState().optJSONObject("settings")
         ?.optBoolean("autoCheckUpdate", true) ?: true
 
     fun setAutoCheckUpdate(enabled: Boolean) {
@@ -659,7 +659,7 @@ class AppContainer(context: Context) {
     }
 
     /** Last automatic update check, used to keep it to once per day. */
-    fun updateCheckedAt(): Long = store.state().optJSONObject("settings")
+    fun updateCheckedAt(): Long = store.readOnlyState().optJSONObject("settings")
         ?.optLong("updateCheckedAt", 0L) ?: 0L
 
     fun setUpdateCheckedAt(at: Long) {
@@ -670,7 +670,7 @@ class AppContainer(context: Context) {
     }
 
     /** GitHub mirror prefix used by the update check; empty means direct. */
-    fun updateMirror(): String = store.state().optJSONObject("settings")
+    fun updateMirror(): String = store.readOnlyState().optJSONObject("settings")
         ?.optString("updateMirror") ?: ""
 
     fun setUpdateMirror(mirror: String) {
@@ -686,7 +686,7 @@ class AppContainer(context: Context) {
      * An empty list means "never reordered"; callers normalise it, so a stale
      * list written by an older build still shows every tab.
      */
-    fun listeningTabOrder(): List<String> = store.state().optJSONObject("settings")
+    fun listeningTabOrder(): List<String> = store.readOnlyState().optJSONObject("settings")
         ?.optString("listeningTabs")?.split(',')?.filter { it.isNotEmpty() } ?: emptyList()
 
     fun setListeningTabOrder(order: List<String>) {
@@ -698,19 +698,19 @@ class AppContainer(context: Context) {
     }
 
     /** `smart` skips silence automatically, `manual` uses the trim points. */
-    fun skipTrimMode(): String = store.state().optJSONObject("settings")
+    fun skipTrimMode(): String = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optString("skipMode")?.takeIf { it.isNotEmpty() }
         ?: teikengstudio.xmpro.player.SmartSkip.MODE_SMART
 
     /** Whether the trim points are applied at all. */
-    fun skipTrimEnabled(): Boolean = store.state().optJSONObject("settings")
+    fun skipTrimEnabled(): Boolean = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("skipTrim", false) ?: false
 
-    fun introSkipSeconds(): Int = (store.state().optJSONObject("settings")
+    fun introSkipSeconds(): Int = (store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optInt("introSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
         .coerceIn(0, MAX_SKIP_SECONDS)
 
-    fun outroSkipSeconds(): Int = (store.state().optJSONObject("settings")
+    fun outroSkipSeconds(): Int = (store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optInt("outroSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
         .coerceIn(0, MAX_SKIP_SECONDS)
 
@@ -737,7 +737,7 @@ class AppContainer(context: Context) {
     /** Per-album playback overrides (nullable fields inherit the global setting). */
     fun albumOverride(albumId: String): AlbumPlaybackOverride? {
         if (albumId.isBlank()) return null
-        val node = store.state().optJSONObject("settings")
+        val node = store.readOnlyState().optJSONObject("settings")
             ?.optJSONObject("playback")
             ?.optJSONObject("albumOverrides")
             ?.optJSONObject(albumId)
@@ -746,7 +746,7 @@ class AppContainer(context: Context) {
     }
 
     fun allAlbumOverrides(): Map<String, AlbumPlaybackOverride> {
-        val map = store.state().optJSONObject("settings")
+        val map = store.readOnlyState().optJSONObject("settings")
             ?.optJSONObject("playback")
             ?.optJSONObject("albumOverrides")
             ?: return emptyMap()
@@ -777,7 +777,7 @@ class AppContainer(context: Context) {
     }
 
     /** Whether episode comments float across the player artwork as danmaku. */
-    fun danmakuEnabled(): Boolean = store.state().optJSONObject("settings")
+    fun danmakuEnabled(): Boolean = store.readOnlyState().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("danmaku", true) ?: true
 
     fun setDanmakuEnabled(enabled: Boolean) {
@@ -790,7 +790,7 @@ class AppContainer(context: Context) {
 
     /** Home channel order and the channels the user hid, as stored. */
     fun channelPreferences(): Pair<List<Int>, Set<Int>> {
-        val node = store.state().optJSONObject("settings")?.optJSONObject("homeChannels")
+        val node = store.readOnlyState().optJSONObject("settings")?.optJSONObject("homeChannels")
         val order = buildList {
             val array = node?.optJSONArray("order") ?: return@buildList
             for (index in 0 until array.length()) {
@@ -821,7 +821,7 @@ class AppContainer(context: Context) {
 
     /** Home category order and hidden category ids, as stored. */
     fun categoryPreferences(): Pair<List<Int>, Set<Int>> {
-        val node = store.state().optJSONObject("settings")?.optJSONObject("homeCategories")
+        val node = store.readOnlyState().optJSONObject("settings")?.optJSONObject("homeCategories")
         val order = buildList {
             val array = node?.optJSONArray("order") ?: return@buildList
             for (index in 0 until array.length()) {
@@ -876,7 +876,7 @@ class AppContainer(context: Context) {
     }
 
     fun loadActiveAccount() {
-        activeAccount = store.state().optString("activeAccountId").takeIf { it.isNotEmpty() && credentials.load(it) != null }
+        activeAccount = store.readOnlyState().optString("activeAccountId").takeIf { it.isNotEmpty() && credentials.load(it) != null }
     }
 }
 

@@ -3,6 +3,7 @@
 /android/app/build/
 /android/.gradle/
 /android/local.properties
+/rust/xmpro-core/target/
 /build/
 /dist/
 /coverage/
