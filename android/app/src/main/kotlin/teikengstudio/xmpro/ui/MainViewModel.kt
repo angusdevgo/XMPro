@@ -1613,7 +1613,16 @@ class MainViewModel(private val context: Context, private val container: AppCont
         )
     }
 
+    private var lastRequestedAlbumId: String? = null
+    private var subscriptionTotalsJob: Job? = null
+
+    fun retryAlbum() {
+        val target = lastRequestedAlbumId ?: return
+        openAlbum(target)
+    }
+
     fun openAlbum(albumId: String) {
+        lastRequestedAlbumId = albumId
         _state.update { it.copy(album = null, albumLoading = true, albumError = null) }
         viewModelScope.launch {
             try {
@@ -4185,16 +4194,25 @@ class MainViewModel(private val context: Context, private val container: AppCont
             .distinct()
             .take(MAX_SUBSCRIPTION_TOTALS)
         if (missing.isEmpty()) return
-        viewModelScope.launch {
+        if (subscriptionTotalsJob?.isActive == true) return
+        subscriptionTotalsJob = viewModelScope.launch {
+            // Delay briefly and pace sequentially so background episode-count probes
+            // never burst /mobile/v1/album/track/v2 and trip server rate-limiting.
+            delay(1500L)
             val found = LinkedHashMap<String, Int>()
             withContext(Dispatchers.IO) {
                 val client = container.client(identity)
-                for (chunk in missing.chunked(4)) {
-                    chunk.map { id ->
-                        async {
-                            id to runCatching { client.albumTrackCount(id) }.getOrDefault(0)
-                        }
-                    }.awaitAll().forEach { (id, count) -> if (count > 0) found[id] = count }
+                var consecutiveFailures = 0
+                for (id in missing) {
+                    val count = runCatching { client.albumTrackCount(id) }.getOrDefault(0)
+                    if (count > 0) {
+                        found[id] = count
+                        consecutiveFailures = 0
+                    } else {
+                        consecutiveFailures++
+                        if (consecutiveFailures >= 2) break
+                    }
+                    delay(220L)
                 }
             }
             if (found.isNotEmpty()) {

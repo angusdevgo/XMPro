@@ -318,7 +318,10 @@ class XmlyHttp(
         if (status == 401 || (status == 403 && authenticated)) {
             throw XmlyException("login_expired", "登录信息已失效，请重新登录", definitive = true)
         }
-        if (status in 500..599) throw Retryable()
+        if (status in 500..599) {
+            runCatching { android.util.Log.w("XMProHttp", "retryable status=$status url=${outcome.url.substringBefore('?')} body=${outcome.body.take(120)}") }
+            throw Retryable()
+        }
         if (status != 200) {
             val clientError = status in 400..499
             throw XmlyException(
@@ -371,6 +374,7 @@ class XmlyHttp(
                 )
             }
             if (code == "-1") {
+                runCatching { android.util.Log.w("XMProHttp", "retryable ret=-1 url=${outcome.url.substringBefore('?')} msg=${payload.optString("msg")}") }
                 // "unexpected error": the service answers this intermittently,
                 // and the very same request usually succeeds straight after.
                 // For a read that is worth another attempt; for a write the

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,9 +99,12 @@ fun InlineManuscriptPanel(
     val clipboard = LocalClipboardManager.current
     var autoFollow by remember(manuscript?.trackId) { mutableStateOf(true) }
     var initialSnapped by remember(manuscript?.trackId) { mutableStateOf(false) }
+    var showSyncBar by remember { mutableStateOf(false) }
+    var offsetMs by remember { mutableLongStateOf(0L) }
 
-    val activeIndex = remember(manuscript, smoothPos) {
-        if (manuscript?.isTimed == true) manuscript.activeSegmentIndex(smoothPos) else -1
+    val effectivePos = (smoothPos + offsetMs).coerceAtLeast(0L)
+    val activeIndex = remember(manuscript, effectivePos) {
+        if (manuscript?.isTimed == true) manuscript.activeSegmentIndex(effectivePos) else -1
     }
 
     // Pause auto-scroll ONLY when the user physically drags the list (never on programmatic scroll).
@@ -153,15 +157,35 @@ fun InlineManuscriptPanel(
                 if (manuscript != null && manuscript.isTimed) {
                     Surface(
                         shape = CircleShape,
-                        color = scheme.primaryContainer,
+                        color = if (offsetMs != 0L) scheme.tertiaryContainer else scheme.primaryContainer,
+                        modifier = Modifier.clickable { showSyncBar = !showSyncBar },
                     ) {
+                        val badge = if (offsetMs == 0L) {
+                            "语音转文字"
+                        } else {
+                            val sec = offsetMs / 1000.0
+                            if (sec > 0) "+%.1fs".format(sec) else "%.1fs".format(sec)
+                        }
                         Text(
-                            "语音转文字",
+                            badge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onPrimaryContainer,
+                            color = if (offsetMs != 0L) scheme.onTertiaryContainer else scheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
                         )
                     }
+                }
+            }
+            if (manuscript?.isTimed == true) {
+                IconButton(
+                    onClick = { showSyncBar = !showSyncBar },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Tune,
+                        contentDescription = "时间轴校准",
+                        tint = if (showSyncBar || offsetMs != 0L) scheme.primary else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             if (manuscript?.isTimed == true && !autoFollow && activeIndex >= 0) {
@@ -210,6 +234,77 @@ fun InlineManuscriptPanel(
                     contentDescription = "刷新文稿",
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        if (showSyncBar && manuscript?.isTimed == true) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val step: (Long) -> Unit = { delta ->
+                    offsetMs = (offsetMs + delta).coerceIn(-60_000L, 60_000L)
+                }
+                Text(
+                    "-5s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { step(-5000L) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    "-1s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { step(-1000L) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                val sec = offsetMs / 1000.0
+                val label = when {
+                    offsetMs == 0L -> "校准 0s"
+                    sec > 0 -> "提前 +%.0fs".format(sec)
+                    else -> "延后 %.0fs".format(sec)
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { offsetMs = 0L }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    "+1s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { step(1000L) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    "+5s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { step(5000L) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
@@ -293,10 +388,10 @@ fun InlineManuscriptPanel(
                         TimedSegmentRow(
                             segment = segment,
                             isActive = isActive,
-                            positionMs = if (isActive) smoothPos else -1L,
+                            positionMs = if (isActive) effectivePos else -1L,
                             onClick = {
                                 autoFollow = true
-                                onSeek(segment.startMs)
+                                onSeek((segment.startMs - offsetMs).coerceAtLeast(0L))
                             },
                         )
                     }

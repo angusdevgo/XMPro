@@ -489,6 +489,7 @@ class XmlyClient(
                     "isAsc" to "true",
                     "device" to "android",
                 ),
+                readOnly = false,
             )
         }.getOrNull() ?: return 0
         val data = payload.optJSONObject("data") ?: return 0
