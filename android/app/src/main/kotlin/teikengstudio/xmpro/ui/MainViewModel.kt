@@ -2642,7 +2642,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             )
         }
         if (cached == null) {
-            loadManuscript(track.number, forceRefresh = false)
+            loadManuscript(track.number, track.albumKey, forceRefresh = false)
         }
     }
 
@@ -2652,16 +2652,20 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun refreshManuscript() {
         val track = _state.value.playing ?: return
-        loadManuscript(track.number, forceRefresh = true)
+        loadManuscript(track.number, track.albumKey, forceRefresh = true)
     }
 
-    private fun loadManuscript(trackNumber: String, forceRefresh: Boolean) {
+    private fun loadManuscript(trackNumber: String, albumId: String, forceRefresh: Boolean) {
         _state.update { it.copy(manuscriptLoading = true, manuscriptError = null) }
         val identity = container.activeAccount
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    container.client(identity).fetchManuscript(trackNumber, forceRefresh = forceRefresh)
+                    container.client(identity).fetchManuscript(
+                        trackNumber = trackNumber,
+                        albumId = albumId,
+                        forceRefresh = forceRefresh,
+                    )
                 }
                 _state.update { state ->
                     if (state.playing?.number != trackNumber) {

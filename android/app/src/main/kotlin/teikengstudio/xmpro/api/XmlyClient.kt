@@ -178,13 +178,18 @@ class XmlyClient(
     }
 
     /**
-     * Fetches the AI timed manuscript (or rich-text intro fallback) for [trackNumber].
+     * Fetches the official AI speech-to-text timed manuscript for [trackNumber].
      *
      * 1. Queries `mobile-playpage/playpage/tabs/v2/{id}/ts-{ts}` for `playpage.docInfo.docUrl`.
      * 2. Decrypts `docUrl` (AES/ECB) -> downloads CDN payload -> decrypts hex body (DES/ECB) -> timed JSON.
-     * 3. Falls back to `mobile-track/richIntro` if no timed AI manuscript is available.
+     *
+     * Never falls back to `albumRichIntro` (album synopsis), so only real AI transcripts are shown.
      */
-    fun fetchManuscript(trackNumber: String, forceRefresh: Boolean = false): teikengstudio.xmpro.model.Manuscript? {
+    fun fetchManuscript(
+        trackNumber: String,
+        albumId: String = "",
+        forceRefresh: Boolean = false,
+    ): teikengstudio.xmpro.model.Manuscript? {
         val id = xmlyIdentifier(trackNumber)
         if (!forceRefresh) {
             synchronized(manuscriptCache) { manuscriptCache[id] }?.let { return it }
@@ -194,51 +199,36 @@ class XmlyClient(
             "User-Agent" to MAIN_APP_ANDROID_UA,
             "Cookie" to cookie,
         )
-        // 1. Try timed AI manuscript from playpage tabs v2.
-        val timed = runCatching {
-            val ts = ServerClock.now()
-            val payload = http.get(
-                mobile,
-                "/mobile-playpage/playpage/tabs/v2/$id/ts-$ts",
-                query = mapOf("device" to "android", "trackId" to id),
-                headers = headers,
-            )
-            val playpage = payload.optJSONObject("data")?.optJSONObject("playpage") ?: return@runCatching null
-            val docUrlEnc = playpage.optJSONObject("docInfo")?.optString("docUrl")?.trim().orEmpty()
-            if (docUrlEnc.isEmpty()) return@runCatching null
-            val cdnUrl = XmlyCrypto.manuscriptUrl(docUrlEnc)
-            val rawBody = http.getRawText(cdnUrl, headers = mapOf("User-Agent" to MAIN_APP_ANDROID_UA)).trim()
-            if (rawBody.isEmpty()) return@runCatching null
-            val jsonText = if (rawBody.startsWith("[") || rawBody.startsWith("{")) {
-                rawBody
-            } else {
-                XmlyCrypto.manuscriptText(rawBody)
-            }
-            teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, jsonText)
-        }.getOrNull()
-        if (timed != null && !timed.isEmpty) {
-            synchronized(manuscriptCache) { manuscriptCache[id] = timed }
-            return timed
+        val query = linkedMapOf(
+            "device" to "android",
+            "trackId" to id,
+        )
+        val cleanAlbum = runCatching { xmlyIdentifier(albumId) }.getOrDefault("")
+        if (cleanAlbum.isNotEmpty()) {
+            query["albumId"] = cleanAlbum
         }
-
-        // 2. Fallback to track rich intro HTML.
-        val plain = runCatching {
-            val payload = http.get(
-                mobile,
-                "/mobile-track/richIntro",
-                query = mapOf("trackId" to id, "device" to "android"),
-                headers = headers,
-            )
-            val html = payload.optString("richIntro").takeIf { it.isNotBlank() }
-                ?: payload.optString("albumRichIntro").takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-            teikengstudio.xmpro.model.Manuscript.fromRichHtml(id, html)
-        }.getOrNull()
-        if (plain != null && !plain.isEmpty) {
-            synchronized(manuscriptCache) { manuscriptCache[id] = plain }
-            return plain
+        val ts = ServerClock.now()
+        val payload = http.get(
+            mobile,
+            "/mobile-playpage/playpage/tabs/v2/$id/ts-$ts",
+            query = query,
+            headers = headers,
+        )
+        val playpage = payload.optJSONObject("data")?.optJSONObject("playpage") ?: return null
+        val docUrlEnc = playpage.optJSONObject("docInfo")?.optString("docUrl")?.trim().orEmpty()
+        if (docUrlEnc.isEmpty()) return null
+        val cdnUrl = XmlyCrypto.manuscriptUrl(docUrlEnc)
+        val rawBody = http.getRawText(cdnUrl, headers = mapOf("User-Agent" to MAIN_APP_ANDROID_UA)).trim()
+        if (rawBody.isEmpty()) return null
+        val jsonText = if (rawBody.startsWith("[") || rawBody.startsWith("{")) {
+            rawBody
+        } else {
+            XmlyCrypto.manuscriptText(rawBody)
         }
-        return null
+        val timed = teikengstudio.xmpro.model.Manuscript.fromTimedJson(id, jsonText) ?: return null
+        if (timed.isEmpty) return null
+        synchronized(manuscriptCache) { manuscriptCache[id] = timed }
+        return timed
     }
 
     /**

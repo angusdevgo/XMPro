@@ -49,6 +49,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,6 +108,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +141,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -223,6 +227,13 @@ fun PlayerSheet(
     var downloadOpen by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(-1f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val stagePagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerScope = rememberCoroutineScope()
+    LaunchedEffect(stagePagerState.currentPage, track?.number) {
+        if (stagePagerState.currentPage == 1 && track != null) {
+            onOpenManuscript()
+        }
+    }
     val activeQueueIndex = remember(state.playing?.id, state.queue, state.queueIndex) {
         state.playing?.id?.let { id ->
             state.queue.indexOfFirst { it.id == id }
@@ -246,6 +257,7 @@ fun PlayerSheet(
             speedOpen -> speedOpen = false
             audioSheetTab != null -> audioSheetTab = null
             downloadOpen -> downloadOpen = false
+            stagePagerState.currentPage == 1 -> pagerScope.launch { stagePagerState.animateScrollToPage(0) }
             else -> onDismiss()
         }
     }
@@ -387,27 +399,80 @@ fun PlayerSheet(
                         }
                     }
 
-                    // 2. Hero artwork: swipe horizontally to switch episodes, 250ms crossfade.
-                    Box(
+                    // 2. Hero stage: swipe left on cover to reveal inline AI speech-to-text manuscript.
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        PlayerArtwork(
-                            coverUrl = track?.coverUrl,
-                            size = coverSize,
-                            isPlaying = state.isPlaying,
-                            trackKey = track?.number.orEmpty(),
-                            danmakuComments = if (state.danmakuTrackNumber == track?.number) {
-                                state.danmakuComments
+                        HorizontalPager(
+                            state = stagePagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(coverSize),
+                            pageSpacing = 14.dp,
+                        ) { page ->
+                            if (page == 0) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PlayerArtwork(
+                                        coverUrl = track?.coverUrl,
+                                        size = coverSize,
+                                        isPlaying = state.isPlaying,
+                                        trackKey = track?.number.orEmpty(),
+                                        danmakuComments = if (state.danmakuTrackNumber == track?.number) {
+                                            state.danmakuComments
+                                        } else {
+                                            emptyList()
+                                        },
+                                        danmakuEnabled = state.danmakuEnabled,
+                                    )
+                                }
                             } else {
-                                emptyList()
-                            },
-                            danmakuEnabled = state.danmakuEnabled,
-                            onNext = onNext,
-                            onPrevious = onPrevious,
-                        )
+                                InlineManuscriptPanel(
+                                    manuscript = state.manuscript?.takeIf { it.trackId == track?.number },
+                                    loading = state.manuscriptLoading,
+                                    error = state.manuscriptError,
+                                    positionMs = positionMs,
+                                    onSeek = onSeek,
+                                    onRefresh = onRefreshManuscript,
+                                    onCopied = onManuscriptCopied,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            repeat(2) { index ->
+                                val selected = stagePagerState.currentPage == index
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (selected) 16.dp else 5.dp,
+                                    animationSpec = XmMotion.morph(),
+                                    label = "stagePagerDot",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = dotWidth, height = 5.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                            },
+                                        )
+                                        .clickable {
+                                            pagerScope.launch { stagePagerState.animateScrollToPage(index) }
+                                        },
+                                )
+                            }
+                        }
                     }
 
                     // 3. Lower control deck: metadata + MD3 tonal pills, wavy slider, expressive transport, connected toolbar.
@@ -544,14 +609,14 @@ fun PlayerSheet(
                             }
                         }
 
-                        // 5 MD3 tonal quick-action pills: Skip trim · Manuscript · Danmaku · Comments · Bookmark.
+                        // 4 MD3 tonal quick-action pills: Skip trim · Danmaku · Comments · Bookmark.
                         val effectiveSkipActive = (state.albumOverride?.skipEnabled ?: state.skipTrimEnabled) &&
                             !state.episodeSkipDisabled
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 14.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(top = 12.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PlayerQuickActionPill(
@@ -560,13 +625,6 @@ fun PlayerSheet(
                                 active = effectiveSkipActive,
                                 enabled = track != null,
                                 onClick = { trimOpen = true },
-                            )
-                            PlayerQuickActionPill(
-                                label = "文稿",
-                                icon = Icons.Filled.Description,
-                                active = state.manuscriptOpen || state.manuscript?.isTimed == true,
-                                enabled = track != null,
-                                onClick = onOpenManuscript,
                             )
                             PlayerQuickActionPill(
                                 label = "弹幕",
@@ -1071,20 +1129,6 @@ fun PlayerSheet(
         )
     }
 
-    if (state.manuscriptOpen) {
-        ManuscriptSheet(
-            title = track?.title.orEmpty(),
-            manuscript = state.manuscript,
-            loading = state.manuscriptLoading,
-            error = state.manuscriptError,
-            positionMs = positionMs,
-            onSeek = onSeek,
-            onRefresh = onRefreshManuscript,
-            onCopied = onManuscriptCopied,
-            onDismiss = onCloseManuscript,
-        )
-    }
-
     if (timerOpen) {
         val remaining = state.sleepAtMillis?.let { deadline ->
             ((deadline - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
@@ -1237,17 +1281,8 @@ private fun PlayerArtwork(
     trackKey: String = "",
     danmakuComments: List<teikengstudio.xmpro.model.Comment> = emptyList(),
     danmakuEnabled: Boolean = false,
-    onNext: () -> Unit = {},
-    onPrevious: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
-    var dragX by remember { mutableFloatStateOf(0f) }
-    val visualDrag by animateFloatAsState(
-        targetValue = dragX.coerceIn(-72f, 72f),
-        animationSpec = XmMotion.defaultSpatial(),
-        label = "artworkSwipeX",
-    )
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.93f,
         animationSpec = XmMotion.slowSpatial(),
@@ -1265,7 +1300,6 @@ private fun PlayerArtwork(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                translationX = visualDrag * 0.45f
             }
             .shadow(elevation = elevation, shape = shape, clip = false)
             .clip(shape)
@@ -1274,26 +1308,7 @@ private fun PlayerArtwork(
                 width = 0.5.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
                 shape = shape,
-            )
-            .pointerInput(trackKey) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        when {
-                            dragX <= -72f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNext()
-                            }
-                            dragX >= 72f -> {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onPrevious()
-                            }
-                        }
-                        dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                    onHorizontalDrag = { _, dragAmount -> dragX += dragAmount },
-                )
-            },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(
